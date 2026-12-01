@@ -14,10 +14,11 @@
 #include "low_level_platform.h"
 #include <machine/rtc.h>
 #include <machine/exceptions.h>
-#include <stdio.h>
+#if !defined(LF_SINGLE_THREADED)
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#endif
 
 int lf_disable_interrupts_nested(void);
 int lf_enable_interrupts_nested(void);
