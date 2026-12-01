@@ -139,6 +139,11 @@ int _lf_single_threaded_notify_of_event() {
  * compile-time constant. Allocation happens once during validation. */
 static volatile int* _lf_num_nested_critical_sections_by_core = NULL;
 
+static void _lf_free_patmos_core_configuration(void) {
+  free((void*)_lf_num_nested_critical_sections_by_core);
+  _lf_num_nested_critical_sections_by_core = NULL;
+}
+
 void initialize_lf_patmos_core_configuration(void) {
   if (_lf_num_nested_critical_sections_by_core != NULL) {
     return;
@@ -148,6 +153,10 @@ void initialize_lf_patmos_core_configuration(void) {
   /* Allocate the per-core nesting counter array during single-threaded startup. */
   _lf_num_nested_critical_sections_by_core = (volatile int*)calloc((size_t)cpucnt, sizeof(int));
   assert(_lf_num_nested_critical_sections_by_core != NULL);
+  /* The runtime initializes this once; release the process-lifetime allocation on exit. */
+  int atexit_result = atexit(_lf_free_patmos_core_configuration);
+  assert(atexit_result == 0);
+  (void)atexit_result;
 }
 
 static inline volatile int* _lf_current_core_nested_counter() {
