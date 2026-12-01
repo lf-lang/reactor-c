@@ -24,7 +24,6 @@ int lf_enable_interrupts_nested(void);
 
 // Keep track of physical actions being entered into the system
 static volatile bool _lf_async_event = false;
-// Keep track of whether we are in a critical section or not
 
 /**
  * @brief Sleep until an absolute time.
