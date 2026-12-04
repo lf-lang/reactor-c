@@ -186,6 +186,7 @@ token_freed _lf_free_token(lf_token_t* token) {
     // Recycle instead of freeing.
     LF_PRINT_DEBUG("_lf_free_token: Putting token on the recycling bin: %p", (void*)token);
     if (!hashset_add(_lf_token_recycling_bin, token)) {
+      LF_CRITICAL_SECTION_EXIT(GLOBAL_ENVIRONMENT);
       lf_print_error_and_exit("Putting token %p on the recycling bin, but it is already there!", (void*)token);
     }
   } else {
