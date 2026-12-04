@@ -47,6 +47,12 @@ static void print_event(void* event) {
 static void environment_init_threaded(environment_t* env, int num_workers) {
 #if !defined(LF_SINGLE_THREADED)
   env->num_workers = num_workers;
+  env->num_added_workers = 0;
+  env->async_waiters = NULL;
+  env->async_deferred = NULL;
+  env->async_physical_owners = NULL;
+  env->num_async_threads = 0;
+  env->num_async_suspended = 0;
   env->thread_ids = (lf_thread_t*)calloc(num_workers, sizeof(lf_thread_t));
   LF_ASSERT_NON_NULL(env->thread_ids);
   env->barrier.requestors = 0;
@@ -137,6 +143,11 @@ static void environment_init_federated(environment_t* env, int num_is_present_fi
 static void environment_free_threaded(environment_t* env) {
 #if !defined(LF_SINGLE_THREADED)
   free(env->thread_ids);
+  while (env->async_physical_owners != NULL) {
+    lf_async_physical_owner_t* owner = env->async_physical_owners;
+    env->async_physical_owners = owner->next;
+    free(owner);
+  }
   lf_sched_free(env->scheduler);
 #else
   (void)env;
@@ -198,15 +209,18 @@ void environment_free(environment_t* env) {
 }
 
 void environment_init_tags(environment_t* env, instant_t start_time, interval_t duration) {
-  env->current_tag = (tag_t){.time = start_time, .microstep = 0u};
+  // Current tag and start tag of the environment is initialized.
+  env->current_tag = (tag_t){.time = start_time, .microstep = 0};
+  env->start_tag = (tag_t){.time = start_time, .microstep = 0};
+  env->duration = duration;
 
-  tag_t stop_tag = FOREVER_TAG_INITIALIZER;
   if (duration >= 0LL) {
     // A duration has been specified. Calculate the stop time.
-    stop_tag.time = env->current_tag.time + duration;
-    stop_tag.microstep = 0;
+    env->stop_tag.time = lf_time_add(env->start_tag.time, env->duration);
+    env->stop_tag.microstep = 0;
+  } else {
+    env->stop_tag = (tag_t)FOREVER_TAG_INITIALIZER;
   }
-  env->stop_tag = stop_tag;
 }
 
 int environment_init(environment_t* env, const char* name, int id, int num_workers, int num_timers,

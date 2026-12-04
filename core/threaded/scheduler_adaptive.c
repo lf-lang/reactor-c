@@ -13,7 +13,6 @@
 #endif // NUMBER_OF_WORKERS
 
 #include <assert.h>
-
 #include "environment.h"
 #include "scheduler_sync_tag_advance.h"
 #include "scheduler.h"
@@ -53,7 +52,7 @@ typedef struct {
   /** The cumsum of the sizes of the groups of workers corresponding to each successive cond. */
   size_t* cumsum_of_worker_group_sizes;
   /** The number of non-waiting threads. */
-  volatile size_t num_loose_threads;
+  volatile int num_loose_threads;
   /** The number of threads that were awakened for the purpose of executing the current level. */
   volatile size_t num_awakened;
   /** Whether the mutex is held by each worker via this module's API. */
@@ -64,7 +63,7 @@ typedef struct {
   /** The queued reactions. */
   reaction_t**** reactions_by_worker_by_level;
   /** The number of queued reactions currently assigned to each worker at each level. */
-  size_t** num_reactions_by_worker_by_level;
+  int** num_reactions_by_worker_by_level;
   /** The maximum number of workers that could possibly be kept simultaneously busy at each level. */
   size_t* max_num_workers_by_level;
   /** The number of workers that will be used to execute each level. */
@@ -76,7 +75,7 @@ typedef struct {
   /** The following values apply to the current level. */
   size_t current_level;
   /** The number of reactions each worker still has to execute, indexed by worker. */
-  size_t* num_reactions_by_worker;
+  int* num_reactions_by_worker;
   /** The reactions to be executed, indexed by assigned worker. */
   reaction_t*** reactions_by_worker;
   /** The total number of workers active, including those who have finished their work. */
@@ -163,8 +162,7 @@ static void worker_assignments_init(lf_scheduler_t* scheduler, size_t number_of_
   worker_assignments->max_num_workers = number_of_workers;
   worker_assignments->reactions_by_worker_by_level =
       (reaction_t****)malloc(sizeof(reaction_t***) * worker_assignments->num_levels);
-  worker_assignments->num_reactions_by_worker_by_level =
-      (size_t**)malloc(sizeof(size_t*) * worker_assignments->num_levels);
+  worker_assignments->num_reactions_by_worker_by_level = (int**)malloc(sizeof(int*) * worker_assignments->num_levels);
   worker_assignments->num_workers_by_level = (size_t*)malloc(sizeof(size_t) * worker_assignments->num_levels);
   worker_assignments->max_num_workers_by_level = (size_t*)malloc(sizeof(size_t) * worker_assignments->num_levels);
   for (size_t level = 0; level < worker_assignments->num_levels; level++) {
@@ -176,7 +174,7 @@ static void worker_assignments_init(lf_scheduler_t* scheduler, size_t number_of_
     worker_assignments->reactions_by_worker_by_level[level] =
         (reaction_t***)malloc(sizeof(reaction_t**) * worker_assignments->max_num_workers);
     worker_assignments->num_reactions_by_worker_by_level[level] =
-        (size_t*)calloc(worker_assignments->max_num_workers, sizeof(size_t));
+        (int*)calloc(worker_assignments->max_num_workers, sizeof(int));
     for (size_t worker = 0; worker < worker_assignments->max_num_workers_by_level[level]; worker++) {
       worker_assignments->reactions_by_worker_by_level[level][worker] =
           (reaction_t**)malloc(sizeof(reaction_t*) * num_reactions); // Warning: This wastes space.
@@ -205,16 +203,11 @@ static void worker_assignments_free(lf_scheduler_t* scheduler) {
  */
 static reaction_t* get_reaction(lf_scheduler_t* scheduler, size_t worker) {
   worker_assignments_t* worker_assignments = scheduler->custom_data->worker_assignments;
-#ifndef FEDERATED
-  int index = lf_atomic_add_fetch(worker_assignments->num_reactions_by_worker + worker, -1);
-  if (index >= 0) {
-    return worker_assignments->reactions_by_worker[worker][index];
-  }
-  worker_assignments->num_reactions_by_worker[worker] = 0;
-  return NULL;
-#else
-  // This is necessary for federated programs because reactions may be inserted into the current
-  // level.
+  // Decrement the counter with a CAS loop so that it never goes below zero. Decrementing
+  // unconditionally and clamping back to zero afterward is racy: other workers steal from this
+  // worker's queue (and the owner reads its own counter in worker_assignments_get_or_lock), so they
+  // can observe a transient negative count. This also handles federated programs, where reactions
+  // may be inserted into the current level.
   int old_num_reactions;
   int current_num_reactions = worker_assignments->num_reactions_by_worker[worker];
   int index;
@@ -226,7 +219,6 @@ static reaction_t* get_reaction(lf_scheduler_t* scheduler, size_t worker) {
                 lf_atomic_val_compare_and_swap(worker_assignments->num_reactions_by_worker + worker, old_num_reactions,
                                                (index = old_num_reactions - 1))) != old_num_reactions);
   return worker_assignments->reactions_by_worker[worker][index];
-#endif
 }
 
 /**
@@ -303,7 +295,7 @@ static void worker_states_init(lf_scheduler_t* scheduler, size_t number_of_worke
   for (size_t i = 0; i < num_conds; i++) {
     LF_COND_INIT(worker_states->worker_conds + i, &scheduler->env->mutex);
   }
-  worker_states->num_loose_threads = scheduler->number_of_workers;
+  worker_states->num_loose_threads = (int)scheduler->number_of_workers;
 }
 
 static void worker_states_free(lf_scheduler_t* scheduler) {
@@ -336,8 +328,8 @@ static void worker_states_awaken_locked(lf_scheduler_t* scheduler, size_t worker
   }
   // The predicate of the condition variable depends on num_awakened and level_counter, so
   // this is a critical section.
-  worker_states->num_loose_threads = worker_states->cumsum_of_worker_group_sizes[max_cond];
-  worker_states->num_loose_threads += worker >= worker_states->num_loose_threads;
+  worker_states->num_loose_threads = (int)worker_states->cumsum_of_worker_group_sizes[max_cond];
+  worker_states->num_loose_threads += worker >= (size_t)worker_states->num_loose_threads;
   worker_states->num_awakened = worker_states->num_loose_threads;
   scheduler->custom_data->level_counter++;
   for (size_t cond = 0; cond <= max_cond; cond++) {
@@ -350,7 +342,8 @@ static void worker_states_lock(lf_scheduler_t* scheduler, size_t worker) {
   worker_states_t* worker_states = scheduler->custom_data->worker_states;
   worker_assignments_t* worker_assignments = scheduler->custom_data->worker_assignments;
   LF_ASSERT(worker_states->num_loose_threads > 0, "Sched: No loose threads");
-  LF_ASSERT(worker_states->num_loose_threads <= worker_assignments->max_num_workers, "Sched: Too many loose threads");
+  LF_ASSERT(worker_states->num_loose_threads <= (int)worker_assignments->max_num_workers,
+            "Sched: Too many loose threads");
   size_t lt = worker_states->num_loose_threads;
   if (lt > 1 || !fast) { // FIXME: Lock should be partially optimized out even when !fast
     LF_MUTEX_LOCK(&scheduler->env->mutex);
@@ -382,9 +375,9 @@ static bool worker_states_finished_with_level_locked(lf_scheduler_t* scheduler, 
   assert(((int64_t)worker_assignments->num_reactions_by_worker[worker]) <= 0);
   // Why use an atomic operation when we are supposed to be "as good as locked"? Because I took a
   // shortcut, and the shortcut was imperfect.
-  size_t ret = lf_atomic_add_fetch(&worker_states->num_loose_threads, -1);
-  assert(ret <= worker_assignments->max_num_workers); // Check for underflow
-  return !ret;
+  int ret = lf_atomic_add_fetch((int*)&worker_states->num_loose_threads, -1);
+  assert(ret <= (int)worker_assignments->max_num_workers); // Check for underflow
+  return (ret == 0);
 }
 
 /**
@@ -401,7 +394,8 @@ static void worker_states_sleep_and_unlock(lf_scheduler_t* scheduler, size_t wor
   worker_states_t* worker_states = scheduler->custom_data->worker_states;
   worker_assignments_t* worker_assignments = scheduler->custom_data->worker_assignments;
   LF_ASSERT(worker < worker_assignments->max_num_workers, "Sched: Invalid worker");
-  LF_ASSERT(worker_states->num_loose_threads <= worker_assignments->max_num_workers, "Sched: Too many loose threads");
+  LF_ASSERT(worker_states->num_loose_threads <= (int)worker_assignments->max_num_workers,
+            "Sched: Too many loose threads");
   if (!worker_states->mutex_held[worker]) {
     LF_MUTEX_LOCK(&scheduler->env->mutex);
   }
@@ -728,5 +722,24 @@ void lf_scheduler_trigger_reaction(lf_scheduler_t* scheduler, reaction_t* reacti
   if (!lf_atomic_bool_compare_and_swap((int*)&reaction->status, inactive, queued))
     return;
   worker_assignments_put(scheduler, reaction);
+}
+
+int lf_sched_add_worker(lf_scheduler_t* scheduler) {
+  // This scheduler sizes its per-worker data structures (worker assignments,
+  // worker states, and data collection) for a fixed maximum number of workers
+  // at initialization, so workers cannot be added at runtime.
+  (void)scheduler;
+  return -1;
+}
+
+void lf_sched_cancel_add_worker(lf_scheduler_t* scheduler) {
+  // Never called because lf_sched_add_worker() always fails for this scheduler.
+  (void)scheduler;
+}
+
+int lf_sched_remove_worker(lf_scheduler_t* scheduler) {
+  // See lf_sched_add_worker().
+  (void)scheduler;
+  return -1;
 }
 #endif // defined SCHEDULER && SCHEDULER == SCHED_ADAPTIVE
