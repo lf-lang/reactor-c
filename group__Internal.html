@@ -2423,6 +2423,7 @@ In the threaded runtime, a reaction given to a worker by the scheduler remains '
 <p><code>#include &lt;<a class="el" href="lf__token_8h.html">lf_token.h</a>&gt;</code></p>
 
 <p>Decrement the reference count of the specified token. </p>
+<p>The token must already have a reference (<span class="tt">ref_count &gt; 0</span>). A fresh token from <a class="el" href="#ga4616dad8eeb4cbe04a4f9697d3de9b16" title="_lf_new_token">_lf_new_token</a> starts at 0; free that with <a class="el" href="#ga2798a92c59a1d46b602298cdbd187ab1" title="_lf_free_token">_lf_free_token</a>, or increment <span class="tt">ref_count</span> before calling this function. Calling this with <span class="tt">ref_count == 0</span> aborts, because that state is either a fresh token or a token whose last reference was already released.</p>
 <p>If the reference count hits 0, free the memory for the value carried by the token, and, if the token is not also the template token of its trigger, free the token.</p>
 <dl class="params"><dt>Parameters</dt><dd>
   <table class="params">
