@@ -388,7 +388,10 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
                                     .microstep = (local_remaining_delay == 0 ? current_logical_tag.microstep + 1 : 0)};
               _lf_schedule_at_tag(env, event->trigger, schedule_tag, event->token);
             }
-            // A fresh event was created by schedule, hence, recycle old one
+            // This event is being dropped. When history rescheduling passed
+            // its token to _lf_schedule_at_tag, that call kept its own
+            // reference. Release the reference this event still holds.
+            _lf_done_using(event->token);
             lf_recycle_event(env, event);
 
             // Remove suspended event and continue
@@ -497,6 +500,7 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
 void _lf_terminate_modal_reactors(environment_t* env) {
   _lf_suspended_event_t* suspended_event = _lf_suspended_events_head;
   while (suspended_event != NULL) {
+    _lf_done_using(suspended_event->event->token);
     lf_recycle_event(env, suspended_event->event);
     _lf_suspended_event_t* next = suspended_event->next;
     free(suspended_event);
