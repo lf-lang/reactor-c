@@ -375,8 +375,13 @@ token_freed _lf_done_using(lf_token_t* token) {
     return NOT_FREED;
   }
   LF_PRINT_DEBUG("_lf_done_using: token = %p, ref_count = %zu.", (void*)token, token->ref_count);
+  // ref_count == 0 means this token has no holder. That is the state of a
+  // fresh token from _lf_new_token, and also the state after the last holder
+  // already released it. This function releases one existing reference, so
+  // either case is a caller bug. Free a fresh token with _lf_free_token, or
+  // increment ref_count before calling here.
   if (token->ref_count == 0) {
-    lf_print_error_and_exit("Token being freed that has already been freed: %p", (void*)token);
+    lf_print_error_and_exit("Token being freed that has no reference: %p", (void*)token);
   }
   token->ref_count--;
   return _lf_free_token(token);

@@ -675,6 +675,17 @@ trigger_handle_t _lf_schedule_copy(environment_t* env, void* action, interval_t 
 
 trigger_handle_t _lf_insert_reactions_for_trigger(environment_t* env, trigger_t* trigger, lf_token_t* token) {
   assert(env != GLOBAL_ENVIRONMENT);
+  // Take one reference before any path that may drop the token.
+  // _lf_new_token leaves ref_count at 0, which means the token has no holder
+  // yet, not that it has already been freed. Discard paths below release this
+  // reference with _lf_done_using, which then frees a fresh token. The success
+  // path transfers the same reference to the trigger template.
+  if (token != NULL) {
+    token->ref_count++;
+    LF_PRINT_DEBUG("_lf_insert_reactions_for_trigger: Incremented ref_count of %p to %zu.", (void*)token,
+                   token->ref_count);
+  }
+
   // The trigger argument could be null, meaning that nothing is triggered.
   // Doing this after incrementing the reference count ensures that the
   // payload will be freed, if there is one.
@@ -725,6 +736,13 @@ trigger_handle_t _lf_insert_reactions_for_trigger(environment_t* env, trigger_t*
   // Copy the token pointer into the trigger struct so that the
   // reactions can access it. This overwrites the previous template token,
   // for which we decrement the reference count.
+  // The reference acquired on entry is the one the template should hold.
+  // _lf_replace_template_token takes its own reference, so give this one
+  // back first. ref_count is at least 1 here, so this cannot free the token;
+  // do not use _lf_done_using for that reason.
+  if (token != NULL) {
+    token->ref_count--;
+  }
   _lf_replace_template_token((token_template_t*)trigger, token);
 
   // Mark the trigger present and store a pointer to it for marking it as absent later.
