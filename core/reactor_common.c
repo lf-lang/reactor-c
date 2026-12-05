@@ -562,6 +562,15 @@ void lf_replace_token(event_t* event, lf_token_t* token) {
 
 trigger_handle_t _lf_schedule_at_tag(environment_t* env, trigger_t* trigger, tag_t tag, lf_token_t* token) {
   assert(env != GLOBAL_ENVIRONMENT);
+  // Acquire the scheduling reference before validation. A token from
+  // _lf_new_token starts at ref_count 0; _lf_done_using requires a holder.
+  // Rejection then releases this reference, freeing a fresh token and
+  // leaving an already-referenced token unchanged.
+  if (token != NULL) {
+    token->ref_count++;
+    LF_PRINT_DEBUG("_lf_schedule_at_tag: Incremented ref_count of %p to %zu.", (void*)token, token->ref_count);
+  }
+
   tag_t current_logical_tag = env->current_tag;
 
   LF_PRINT_DEBUG("_lf_schedule_at_tag() called with tag " PRINTF_TAG " at tag " PRINTF_TAG ".", tag.time - start_time,
@@ -570,12 +579,6 @@ trigger_handle_t _lf_schedule_at_tag(environment_t* env, trigger_t* trigger, tag
     lf_print_warning("_lf_schedule_at_tag(): requested to schedule an event at the current or past tag.");
     _lf_done_using(token);
     return -1;
-  }
-
-  // Increment the reference count of the token.
-  if (token != NULL) {
-    token->ref_count++;
-    LF_PRINT_DEBUG("_lf_schedule_at_tag: Incremented ref_count of %p to %zu.", (void*)token, token->ref_count);
   }
 
   // Do not schedule events if the tag is after the stop tag
