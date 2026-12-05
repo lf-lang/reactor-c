@@ -182,6 +182,13 @@ token_freed _lf_free_token(lf_token_t* token) {
       lf_print_error_and_exit("Out of memory: failed to setup _lf_token_recycling_bin");
     }
   }
+  // A token already in the bin was freed once. This applies when the bin is
+  // full too: free() would leave the set holding a dangling pointer, and
+  // cleanup would free that pointer again.
+  if (hashset_is_member(_lf_token_recycling_bin, token)) {
+    LF_CRITICAL_SECTION_EXIT(GLOBAL_ENVIRONMENT);
+    lf_print_error_and_exit("Putting token %p on the recycling bin, but it is already there!", (void*)token);
+  }
   if (hashset_num_items(_lf_token_recycling_bin) < _LF_TOKEN_RECYCLING_BIN_SIZE_LIMIT) {
     // Recycle instead of freeing.
     LF_PRINT_DEBUG("_lf_free_token: Putting token on the recycling bin: %p", (void*)token);
