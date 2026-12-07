@@ -430,7 +430,10 @@ static trigger_handle_t schedule_message_received_from_network_locked(environmen
     // that does not carry a timestamp that is in the future
     // would indicate a critical condition, showing that the
     // time advance mechanism is not working correctly.
-    _lf_done_using(token);
+    // The token was freshly allocated by _lf_new_token with ref_count 0 and was never
+    // scheduled, so _lf_done_using would incorrectly treat it as already freed.
+    // Use _lf_free_token directly, which handles ref_count == 0 correctly.
+    _lf_free_token(token);
     LF_MUTEX_UNLOCK(&env->mutex);
     lf_print_error_and_exit("Received a message at current tag " PRINTF_TAG " that has a tag " PRINTF_TAG ". "
                             "Centralized coordination should not have tardy messages.",
