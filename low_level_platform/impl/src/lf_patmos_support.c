@@ -215,6 +215,25 @@ int lf_thread_id() { return (int)get_cpuid(); }
 
 void initialize_lf_thread_id() {}
 
+/* Thread scheduling configuration is not supported on Patmos. */
+int lf_thread_set_cpu(lf_thread_t thread, size_t cpu_number) {
+  (void)thread;
+  (void)cpu_number;
+  return -1;
+}
+
+int lf_thread_set_priority(lf_thread_t thread, int priority) {
+  (void)thread;
+  (void)priority;
+  return -1;
+}
+
+int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* policy) {
+  (void)thread;
+  (void)policy;
+  return -1;
+}
+
 /* Core-count validation happens in initialize_lf_patmos_core_configuration(). */
 
 int lf_mutex_init(lf_mutex_t* mutex) {
