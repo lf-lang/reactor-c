@@ -1598,6 +1598,11 @@ void termination(void) {
     free_local_rti();
 #endif
   }
+#if defined(PLATFORM_PATMOS) && !defined(LF_SINGLE_THREADED)
+  // Patmos critical-section counters are needed while terminating watchdogs,
+  // federated services, and reactors. Free them only after all runtime cleanup.
+  free_lf_patmos_core_configuration();
+#endif
 }
 
 index_t lf_combine_deadline_and_level(interval_t deadline, int level) {

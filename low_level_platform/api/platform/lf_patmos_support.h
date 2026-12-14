@@ -35,6 +35,7 @@ typedef struct {
 } lf_cond_t;
 // Cross-core global lock used by atomic implementations on Patmos.
 void initialize_lf_patmos_core_configuration(void);
+void free_lf_patmos_core_configuration(void);
 #endif
 
 #endif // LF_PATMOS_SUPPORT_H
