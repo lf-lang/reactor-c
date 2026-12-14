@@ -1449,6 +1449,19 @@ static void determine_number_of_workers(void) {
     _lf_number_of_workers = NUMBER_OF_WORKERS;
 #endif
   }
+
+#ifdef PLATFORM_PATMOS
+  // Patmos pthread_create() assigns each pthread to one unused core. The
+  // caller is worker 0, so no environment can use more worker threads than
+  // there are cores.
+  unsigned int core_count = (unsigned int)lf_available_cores();
+  if (_lf_number_of_workers > core_count) {
+    lf_print_warning("Patmos has %u cores; limiting the worker count from %u to %u.", core_count,
+                     _lf_number_of_workers, core_count);
+    _lf_number_of_workers = core_count;
+  }
+#endif
+
 }
 
 /**

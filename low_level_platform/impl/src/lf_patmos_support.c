@@ -206,20 +206,28 @@ lf_thread_t lf_thread_self() {
 
 int lf_thread_create(lf_thread_t* thread, void* (*lf_thread)(void*), void* arguments) {
   assert(thread != NULL);
-  return pthread_create(&thread->handle, NULL, lf_thread, arguments);
+  // Patmos Newlib's pthread_create() reserves an unused core and starts the
+  // new pthread there. Threads stay on that core, so get_cpuid() is stable.
+  int result = pthread_create(&thread->handle, NULL, lf_thread, arguments);
+  if (result == 0) {
+    thread->cpuid = thread->handle.cpuid;
+  }
+  return result;
 }
 
 int lf_thread_join(lf_thread_t thread, void** thread_return) { return pthread_join(thread.handle, thread_return); }
 
+// Patmos pthreads are assigned to a specific core by pthread_create(). Since
+// they do not migrate, the hardware core ID is also a stable logical thread ID.
 int lf_thread_id() { return (int)get_cpuid(); }
 
 void initialize_lf_thread_id() {}
 
 /* Thread scheduling configuration is not supported on Patmos. */
 int lf_thread_set_cpu(lf_thread_t thread, size_t cpu_number) {
-  (void)thread;
-  (void)cpu_number;
-  return -1;
+  // Patmos pthreads are pinned at creation; moving one to another core is not
+  // supported. Report success when it is already on the requested core.
+  return cpu_number == (size_t)thread.cpuid ? 0 : -1;
 }
 
 int lf_thread_set_priority(lf_thread_t thread, int priority) {
