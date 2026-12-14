@@ -305,8 +305,20 @@ int _lf_cond_timedwait(lf_cond_t* cond, instant_t wakeup_time) {
     return LF_TIMEOUT;
   }
 
-  ts.tv_sec = wakeup_time / 1000000000LL;
-  ts.tv_nsec = wakeup_time % 1000000000LL;
+  // Patmos instants are relative to the CPU counter, while a default
+  // pthread condition variable expects an absolute CLOCK_REALTIME deadline.
+  // Convert the remaining Patmos duration into that clock's domain.
+  instant_t remaining = wakeup_time - now;
+  rc = clock_gettime(CLOCK_REALTIME, &ts);
+  if (rc != 0) {
+    return rc;
+  }
+  ts.tv_sec += (time_t)(remaining / 1000000000LL);
+  ts.tv_nsec += (long)(remaining % 1000000000LL);
+  if (ts.tv_nsec >= 1000000000L) {
+    ts.tv_sec++;
+    ts.tv_nsec -= 1000000000L;
+  }
 
   rc = pthread_cond_timedwait((pthread_cond_t*)&cond->condition, (pthread_mutex_t*)cond->mutex, &ts);
   if (rc == ETIMEDOUT) {
