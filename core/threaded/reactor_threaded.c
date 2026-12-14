@@ -1451,14 +1451,27 @@ static void determine_number_of_workers(void) {
   }
 
 #ifdef PLATFORM_PATMOS
-  // Patmos pthread_create() assigns each pthread to one unused core. The
-  // caller is worker 0, so no environment can use more worker threads than
-  // there are cores.
+  // Patmos pthread_create() assigns each pthread to one unused core. Keep
+  // enough cores for watchdog threads and one worker that can replace a
+  // suspended lf_async() call.
   unsigned int core_count = (unsigned int)lf_available_cores();
-  if (_lf_number_of_workers > core_count) {
-    lf_print_warning("Patmos has %u cores; limiting the worker count from %u to %u.", core_count,
-                     _lf_number_of_workers, core_count);
-    _lf_number_of_workers = core_count;
+  unsigned int watchdog_count = 0u;
+#ifdef NUMBER_OF_WATCHDOGS
+  watchdog_count = NUMBER_OF_WATCHDOGS;
+#endif
+  if (core_count == 0u || watchdog_count >= core_count) {
+    lf_print_error_and_exit("Patmos needs at least one core for the main worker and one additional core per "
+                            "watchdog; found %u cores and %u watchdogs.",
+                            core_count, watchdog_count);
+  }
+  unsigned int async_reserve = core_count > watchdog_count + 1u ? 1u : 0u;
+  unsigned int reserved_cores = watchdog_count + async_reserve;
+  unsigned int max_workers = core_count - reserved_cores;
+  if (_lf_number_of_workers > max_workers) {
+    lf_print_warning("Patmos has %u cores and %u watchdogs; limiting the worker count from %u to %u "
+                     "to leave room for runtime support threads.",
+                     core_count, watchdog_count, _lf_number_of_workers, max_workers);
+    _lf_number_of_workers = max_workers;
   }
 #endif
 
