@@ -13,19 +13,96 @@
 #include "low_level_platform.h"
 #include "tag.h"
 
+#if !defined LF_SINGLE_THREADED
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <stdint.h>
+#endif
+
 #if defined LF_SINGLE_THREADED
 #include "lf_os_single_threaded_support.c"
 #else
 #include "lf_POSIX_threads_support.c"
 
 /**
- * Real-time scheduling API not implemented for macOS.
+ * CPU affinity and POSIX priority are not available on macOS.
+ * Realtime scheduling is lf_thread_set_scheduling_policy().
  */
-int lf_thread_set_cpu(lf_thread_t thread, size_t cpu_number) { return -1; }
+int lf_thread_set_cpu(lf_thread_t thread, size_t cpu_number) {
+  (void)thread;
+  (void)cpu_number;
+  return -1;
+}
 
-int lf_thread_set_priority(lf_thread_t thread, int priority) { return -1; }
+int lf_thread_set_priority(lf_thread_t thread, int priority) {
+  (void)thread;
+  (void)priority;
+  return -1;
+}
 
-int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* policy) { return -1; }
+/**
+ * Convert nanoseconds to mach absolute time units.
+ * Returns 0 if the conversion does not fit in the uint32_t the policy struct uses.
+ */
+static uint32_t ns_to_mach_absolute(interval_t ns) {
+  mach_timebase_info_data_t timebase;
+  if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.numer == 0) {
+    return 0;
+  }
+  uint64_t ticks = ((uint64_t)ns * (uint64_t)timebase.denom) / (uint64_t)timebase.numer;
+  if (ticks == 0 || ticks > UINT32_MAX) {
+    return 0;
+  }
+  return (uint32_t)ticks;
+}
+
+int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* policy) {
+  if (policy == NULL) {
+    return -1;
+  }
+
+  thread_port_t mach_thread = pthread_mach_thread_np((pthread_t)thread);
+  if (mach_thread == MACH_PORT_NULL) {
+    return -1;
+  }
+
+  if (policy->policy == LF_SCHED_FAIR) {
+    thread_extended_policy_data_t fair = {.timeshare = TRUE};
+    return thread_policy_set(mach_thread, THREAD_EXTENDED_POLICY, (thread_policy_t)&fair, THREAD_EXTENDED_POLICY_COUNT);
+  }
+
+  if (policy->policy != LF_SCHED_PRIORITY && policy->policy != LF_SCHED_TIMESLICE) {
+    return -1;
+  }
+  if (policy->priority > LF_SCHED_MAX_PRIORITY || policy->priority < LF_SCHED_MIN_PRIORITY) {
+    return -1;
+  }
+
+  // 0 selects a 2 ms budget: long enough for a short reaction, far from the
+  // 50 ms ceiling. The kernel rejects a computation outside 50 us .. 50 ms.
+  interval_t computation_ns = policy->time_slice > 0 ? policy->time_slice : MSEC(2);
+  if (computation_ns < USEC(50) || computation_ns > MSEC(50)) {
+    return -1;
+  }
+
+  // constraint must be >= computation. Twice the computation is the smallest
+  // constraint that does not make the kernel raise the computation
+  // (it does so when computation < constraint/2).
+  uint32_t computation = ns_to_mach_absolute(computation_ns);
+  uint32_t constraint = ns_to_mach_absolute(computation_ns * 2);
+  if (computation == 0 || constraint == 0) {
+    return -1;
+  }
+
+  thread_time_constraint_policy_data_t realtime = {
+      .period = 0, // Workers have no fixed arrival period.
+      .computation = computation,
+      .constraint = constraint,
+      .preemptible = TRUE,
+  };
+  return thread_policy_set(mach_thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&realtime,
+                           THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+}
 #endif
 
 #include "platform/lf_unix_clock_support.h"

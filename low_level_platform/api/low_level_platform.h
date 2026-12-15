@@ -181,7 +181,13 @@ typedef enum {
 typedef struct {
   lf_scheduling_policy_type_t policy; // The scheduling policy
   int priority;                       // The priority, if applicable
-  interval_t time_slice;              // The time-slice allocated, if applicable.
+  /**
+   * Realtime computation budget in nanoseconds.
+   * On macOS this is the THREAD_TIME_CONSTRAINT_POLICY computation.
+   * 0 selects the default (2 ms). The kernel accepts 50 us to 50 ms.
+   * Ignored on Linux.
+   */
+  interval_t time_slice;
 } lf_scheduling_policy_t;
 
 /**
@@ -218,6 +224,13 @@ int lf_thread_set_priority(lf_thread_t thread, int priority);
  * @ref LF_SCHED_PRIORITY, which corresponds to SCHED_FIFO on Linux.
  * @ref LF_SCHED_TIMESLICE, which corresponds to SCHED_RR on Linux.
  * @ref LF_SCHED_FAIR, which corresponds to SCHED_OTHER on Linux.
+ *
+ * On macOS, the two realtime policies use THREAD_TIME_CONSTRAINT_POLICY.
+ * @ref lf_scheduling_policy_t::time_slice is the computation budget. The
+ * constraint is twice that budget and the period is 0 (aperiodic). A budget
+ * outside 50 us .. 50 ms is rejected. Priority is checked but does not
+ * change the Mach realtime rank; every such thread sits at the base
+ * realtime priority, which is what disables timer-coalescing postponement.
  *
  * @return int 0 on success, platform-specific error number otherwise.
  */
