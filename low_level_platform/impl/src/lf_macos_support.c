@@ -11,16 +11,88 @@
 
 #include "platform/lf_macos_support.h"
 #include "low_level_platform.h"
+#include "logging.h"
 #include "tag.h"
 
-#if !defined LF_SINGLE_THREADED
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
-#endif
+
+/**
+ * Convert nanoseconds to mach absolute time units.
+ * Returns 0 if the conversion does not fit in the uint32_t the policy struct uses.
+ */
+static uint32_t ns_to_mach_absolute(interval_t ns) {
+  mach_timebase_info_data_t timebase;
+  if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.numer == 0) {
+    return 0;
+  }
+  uint64_t ticks = ((uint64_t)ns * (uint64_t)timebase.denom) / (uint64_t)timebase.numer;
+  if (ticks == 0 || ticks > UINT32_MAX) {
+    return 0;
+  }
+  return (uint32_t)ticks;
+}
+
+/**
+ * Put mach_thread in the realtime band so its sleeps are not postponed by timer
+ * coalescing. time_slice_ns is the computation budget; 0 selects 2 ms.
+ * The period is 0 because the runtime thread has no fixed arrival interval.
+ */
+static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time_slice_ns) {
+  if (mach_thread == MACH_PORT_NULL) {
+    return -1;
+  }
+
+  // The kernel rejects a computation outside 50 us .. 50 ms.
+  interval_t computation_ns = time_slice_ns > 0 ? time_slice_ns : MSEC(2);
+  if (computation_ns < USEC(50) || computation_ns > MSEC(50)) {
+    return -1;
+  }
+
+  // constraint must be >= computation. Twice the computation is the smallest
+  // constraint that does not make the kernel raise the computation
+  // (it does so when computation < constraint/2).
+  uint32_t computation = ns_to_mach_absolute(computation_ns);
+  uint32_t constraint = ns_to_mach_absolute(computation_ns * 2);
+  if (computation == 0 || constraint == 0) {
+    return -1;
+  }
+
+  thread_time_constraint_policy_data_t realtime = {
+      .period = 0,
+      .computation = computation,
+      .constraint = constraint,
+      .preemptible = TRUE,
+  };
+  return thread_policy_set(mach_thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&realtime,
+                           THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+}
 
 #if defined LF_SINGLE_THREADED
 #include "lf_os_single_threaded_support.c"
+
+/**
+ * The single-threaded runtime sleeps with nanosleep on this thread.
+ * Request the realtime policy once, before the first sleep.
+ */
+static void enable_precise_sleep(void) {
+  static int enabled = 0;
+  if (enabled) {
+    return;
+  }
+  enabled = 1;
+
+  thread_port_t self = mach_thread_self();
+  int result = set_time_constraint_policy(self, 0);
+  if (self != MACH_PORT_NULL) {
+    mach_port_deallocate(mach_task_self(), self);
+  }
+  if (result != 0) {
+    lf_print_error(
+        "Failed to set macOS realtime scheduling policy (%d). Timed waits keep the default coalescing delay.", result);
+  }
+}
 #else
 #include "lf_POSIX_threads_support.c"
 
@@ -40,33 +112,17 @@ int lf_thread_set_priority(lf_thread_t thread, int priority) {
   return -1;
 }
 
-/**
- * Convert nanoseconds to mach absolute time units.
- * Returns 0 if the conversion does not fit in the uint32_t the policy struct uses.
- */
-static uint32_t ns_to_mach_absolute(interval_t ns) {
-  mach_timebase_info_data_t timebase;
-  if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.numer == 0) {
-    return 0;
-  }
-  uint64_t ticks = ((uint64_t)ns * (uint64_t)timebase.denom) / (uint64_t)timebase.numer;
-  if (ticks == 0 || ticks > UINT32_MAX) {
-    return 0;
-  }
-  return (uint32_t)ticks;
-}
-
 int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* policy) {
   if (policy == NULL) {
     return -1;
   }
 
   thread_port_t mach_thread = pthread_mach_thread_np((pthread_t)thread);
-  if (mach_thread == MACH_PORT_NULL) {
-    return -1;
-  }
 
   if (policy->policy == LF_SCHED_FAIR) {
+    if (mach_thread == MACH_PORT_NULL) {
+      return -1;
+    }
     thread_extended_policy_data_t fair = {.timeshare = TRUE};
     return thread_policy_set(mach_thread, THREAD_EXTENDED_POLICY, (thread_policy_t)&fair, THREAD_EXTENDED_POLICY_COUNT);
   }
@@ -78,30 +134,7 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
     return -1;
   }
 
-  // 0 selects a 2 ms budget: long enough for a short reaction, far from the
-  // 50 ms ceiling. The kernel rejects a computation outside 50 us .. 50 ms.
-  interval_t computation_ns = policy->time_slice > 0 ? policy->time_slice : MSEC(2);
-  if (computation_ns < USEC(50) || computation_ns > MSEC(50)) {
-    return -1;
-  }
-
-  // constraint must be >= computation. Twice the computation is the smallest
-  // constraint that does not make the kernel raise the computation
-  // (it does so when computation < constraint/2).
-  uint32_t computation = ns_to_mach_absolute(computation_ns);
-  uint32_t constraint = ns_to_mach_absolute(computation_ns * 2);
-  if (computation == 0 || constraint == 0) {
-    return -1;
-  }
-
-  thread_time_constraint_policy_data_t realtime = {
-      .period = 0, // Workers have no fixed arrival period.
-      .computation = computation,
-      .constraint = constraint,
-      .preemptible = TRUE,
-  };
-  return thread_policy_set(mach_thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&realtime,
-                           THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+  return set_time_constraint_policy(mach_thread, policy->time_slice);
 }
 #endif
 
@@ -109,6 +142,9 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
+#if defined(LF_SINGLE_THREADED)
+  enable_precise_sleep();
+#endif
   const struct timespec tp = convert_ns_to_timespec(sleep_duration);
   struct timespec remaining;
   return nanosleep((const struct timespec*)&tp, (struct timespec*)&remaining);
