@@ -160,7 +160,7 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
-#if defined(LF_SINGLE_THREADED) && defined(__APPLE__)
+#if defined(__APPLE__)
   enable_precise_sleep();
 #endif
   const struct timespec tp = convert_ns_to_timespec(sleep_duration);
