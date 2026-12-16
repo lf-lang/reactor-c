@@ -371,15 +371,24 @@ int _lf_clock_gettime(instant_t* t);
  * @brief Pause execution for a given duration.
  * @ingroup Platform
  *
- * On macOS, this function requests the realtime scheduling policy for the current thread.
- * This is done once per thread, before its first sleep.
- * The Mach policy is per thread, so the guard has to be too: other threads
- * (for example a federate's network thread) also call lf_sleep.
- *
  * @param sleep_duration The duration.
  * @return 0 for success, or -1 for failure.
  */
 int lf_sleep(interval_t sleep_duration);
+
+/**
+ * @brief Ask macOS not to postpone later sleeps on this thread.
+ * @ingroup Platform
+ *
+ * On macOS this puts the calling thread in the realtime scheduling band.
+ * The effect lasts for the thread. Other platforms do nothing.
+ * The runtime calls this only when it will actually wait for physical time.
+ */
+#if defined(PLATFORM_Darwin)
+void lf_request_precise_sleep(void);
+#else
+static inline void lf_request_precise_sleep(void) {}
+#endif
 
 /**
  * @brief Sleep until the given wakeup time.

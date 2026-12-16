@@ -351,6 +351,10 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   LF_PRINT_DEBUG("Processing command line arguments.");
   if (process_args(default_argc, default_argv) && process_args(argc, argv)) {
     LF_PRINT_DEBUG("Processed command line arguments.");
+    // Do this before any sleep. Fast runs do not wait for physical time.
+    if (!fast) {
+      lf_request_precise_sleep();
+    }
     LF_PRINT_DEBUG("Registering the termination function.");
     if (atexit(termination) != 0) {
       lf_print_warning("Failed to register termination function!");

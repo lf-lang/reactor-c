@@ -77,23 +77,12 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
 #endif // defined(__APPLE__)
 
 #if defined(__APPLE__)
-#include <stdbool.h>
-
-// Defined in reactor_common.c. True when the fast target property is set or --fast is true.
-extern bool fast;
-
 /**
- * The single-threaded runtime sleeps with nanosleep on this thread.
- * Request the realtime policy once per thread, before its first sleep.
- * The Mach policy is per thread, so the guard has to be too: other threads
- * (for example a federate's network thread) also call lf_sleep.
+ * Put this thread in the realtime band so its later sleeps are not postponed
+ * by timer coalescing. The caller decides whether a fast run should skip this.
+ * The Mach policy is per thread, so the once-only guard is too.
  */
-static void enable_precise_sleep(void) {
-  // Fast execution does not wait for physical time, so leave the scheduler alone.
-  if (fast) {
-    return;
-  }
-
+void lf_request_precise_sleep(void) {
   static _Thread_local int enabled = 0;
   if (enabled) {
     return;
@@ -110,6 +99,8 @@ static void enable_precise_sleep(void) {
         "Failed to set macOS realtime scheduling policy (%d). Timed waits keep the default coalescing delay.", result);
   }
 }
+#else
+void lf_request_precise_sleep(void) {}
 #endif // defined(__APPLE__)
 
 #if defined LF_SINGLE_THREADED
@@ -170,9 +161,6 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
-#if defined(__APPLE__)
-  enable_precise_sleep();
-#endif
   const struct timespec tp = convert_ns_to_timespec(sleep_duration);
   struct timespec remaining;
   return nanosleep((const struct timespec*)&tp, (struct timespec*)&remaining);

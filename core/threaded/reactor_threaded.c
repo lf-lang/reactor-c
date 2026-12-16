@@ -1576,6 +1576,11 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   if (!(process_args(default_argc, default_argv) && process_args(argc, argv))) {
     return -1;
   }
+  // The main thread sleeps until an aligned start time before workers exist.
+  // Fast runs do not wait for physical time. Workers repeat this for themselves.
+  if (!fast) {
+    lf_request_precise_sleep();
+  }
 
   // Register the termination function
   if (atexit(termination) != 0) {
