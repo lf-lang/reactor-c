@@ -14,6 +14,12 @@
 #include "logging.h"
 #include "tag.h"
 
+/*
+ * The Mac target is also compiled on Linux by test/C/src/target/Platform.lf,
+ * which defines PLATFORM_Darwin without a Mac SDK. Mach headers and the
+ * realtime scheduling policy exist only when building with an Apple toolchain.
+ */
+#if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <stdint.h>
@@ -68,16 +74,20 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
   return thread_policy_set(mach_thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&realtime,
                            THREAD_TIME_CONSTRAINT_POLICY_COUNT);
 }
+#endif // defined(__APPLE__)
 
 #if defined LF_SINGLE_THREADED
 #include "lf_os_single_threaded_support.c"
 
+#if defined(__APPLE__)
 /**
  * The single-threaded runtime sleeps with nanosleep on this thread.
- * Request the realtime policy once, before the first sleep.
+ * Request the realtime policy once per thread, before its first sleep.
+ * The Mach policy is per thread, so the guard has to be too: other threads
+ * (for example a federate's network thread) also call lf_sleep.
  */
 static void enable_precise_sleep(void) {
-  static int enabled = 0;
+  static _Thread_local int enabled = 0;
   if (enabled) {
     return;
   }
@@ -93,6 +103,7 @@ static void enable_precise_sleep(void) {
         "Failed to set macOS realtime scheduling policy (%d). Timed waits keep the default coalescing delay.", result);
   }
 }
+#endif // defined(__APPLE__)
 #else
 #include "lf_POSIX_threads_support.c"
 
@@ -113,6 +124,7 @@ int lf_thread_set_priority(lf_thread_t thread, int priority) {
 }
 
 int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* policy) {
+#if defined(__APPLE__)
   if (policy == NULL) {
     return -1;
   }
@@ -135,6 +147,12 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
   }
 
   return set_time_constraint_policy(mach_thread, policy->time_slice);
+#else
+  // Cross-compiling the Mac target without a Mac SDK, as in Platform.lf on Linux.
+  (void)thread;
+  (void)policy;
+  return -1;
+#endif // defined(__APPLE__)
 }
 #endif
 
@@ -142,7 +160,7 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
-#if defined(LF_SINGLE_THREADED)
+#if defined(LF_SINGLE_THREADED) && defined(__APPLE__)
   enable_precise_sleep();
 #endif
   const struct timespec tp = convert_ns_to_timespec(sleep_duration);
