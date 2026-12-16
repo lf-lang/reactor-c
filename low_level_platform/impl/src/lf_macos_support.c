@@ -45,7 +45,7 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
   }
 
   // The kernel rejects a computation outside 50 us .. 50 ms.
-  interval_t computation_ns = time_slice_ns > 0 ? time_slice_ns : MSEC(2);
+  interval_t computation_ns = time_slice_ns == 0 ? MSEC(2) : time_slice_ns;
   if (computation_ns < USEC(50) || computation_ns > MSEC(50)) {
     return -1;
   }
