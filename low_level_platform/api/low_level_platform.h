@@ -370,7 +370,7 @@ int _lf_clock_gettime(instant_t* t);
 /**
  * @brief Pause execution for a given duration.
  * @ingroup Platform
- * 
+ *
  * On macOS, this function requests the realtime scheduling policy for the current thread.
  * This is done once per thread, before its first sleep.
  * The Mach policy is per thread, so the guard has to be too: other threads

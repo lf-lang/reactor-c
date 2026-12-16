@@ -76,9 +76,6 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
 }
 #endif // defined(__APPLE__)
 
-#if defined LF_SINGLE_THREADED
-#include "lf_os_single_threaded_support.c"
-
 #if defined(__APPLE__)
 /**
  * The single-threaded runtime sleeps with nanosleep on this thread.
@@ -104,6 +101,9 @@ static void enable_precise_sleep(void) {
   }
 }
 #endif // defined(__APPLE__)
+
+#if defined LF_SINGLE_THREADED
+#include "lf_os_single_threaded_support.c"
 #else
 #include "lf_POSIX_threads_support.c"
 
