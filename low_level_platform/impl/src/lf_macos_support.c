@@ -77,6 +77,11 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
 #endif // defined(__APPLE__)
 
 #if defined(__APPLE__)
+#include <stdbool.h>
+
+// Defined in reactor_common.c. True when the fast target property is set or --fast is true.
+extern bool fast;
+
 /**
  * The single-threaded runtime sleeps with nanosleep on this thread.
  * Request the realtime policy once per thread, before its first sleep.
@@ -84,6 +89,11 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
  * (for example a federate's network thread) also call lf_sleep.
  */
 static void enable_precise_sleep(void) {
+  // Fast execution does not wait for physical time, so leave the scheduler alone.
+  if (fast) {
+    return;
+  }
+
   static _Thread_local int enabled = 0;
   if (enabled) {
     return;

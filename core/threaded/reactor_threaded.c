@@ -866,6 +866,10 @@ static void _lf_worker_do_work(environment_t* env, int worker_number) {
  */
 static void enable_precise_waits(void) {
 #ifdef PLATFORM_Darwin
+  // Fast execution does not wait for physical time, so leave the scheduler alone.
+  if (fast) {
+    return;
+  }
   lf_scheduling_policy_t policy;
   policy.policy = LF_SCHED_PRIORITY;
   policy.priority = LF_SCHED_MAX_PRIORITY;
