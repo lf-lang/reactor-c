@@ -1599,9 +1599,12 @@ void termination(void) {
 #endif
   }
 #if defined(PLATFORM_PATMOS) && !defined(LF_SINGLE_THREADED)
-  // Patmos critical-section counters are needed while terminating watchdogs,
-  // federated services, and reactors. Free them only after all runtime cleanup.
-  free_lf_patmos_core_configuration();
+  // The threaded runtime sets this only after all LF workers have exited. Keep
+  // the counters allocated on abnormal termination, when runtime threads may
+  // still be using them.
+  if (_lf_normal_termination) {
+    free_lf_patmos_core_configuration();
+  }
 #endif
 }
 
