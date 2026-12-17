@@ -1861,7 +1861,13 @@ static void* listen_to_rti_net(void* args) {
     // Read one byte to get the message type.
     // This will exit if the read fails.
     int read_failed = read_from_net(_fed.net_to_RTI, 1, buffer);
-    if (read_failed < 0) {
+    if (read_failed != 0 && _lf_termination_executed) {
+      // EOF or a local close during lf_terminate_execution(). The RTI has
+      // been sent MSG_TYPE_RESIGN; this is not an RTI failure. Close so the
+      // RTI's resign handler, blocked reading until EOF, can finish.
+      close_net(_fed.net_to_RTI, false);
+      return NULL;
+    } else if (read_failed < 0) {
       lf_print_error("Connection to the RTI was closed by the RTI with an error.");
       close_net(_fed.net_to_RTI, false);
       handle_rti_failed_message();
@@ -2040,6 +2046,11 @@ void lf_terminate_execution(environment_t* env) {
   LF_PRINT_DEBUG("Waiting for RTI's network abstraction listener threads.");
   // Wait for the thread listening for messages from the RTI to close.
   lf_thread_join(_fed.RTI_net_listener, NULL);
+
+  // The listener usually closes this connection when it sees the RTI's FIN.
+  // If it returned because termination was already requested, close here so
+  // the RTI observes EOF after MSG_TYPE_RESIGN. Idempotent if already closed.
+  close_net(_fed.net_to_RTI, false);
 
   // All listener threads have now exited. Safe to free network abstraction memory.
   for (int i = 0; i < NUMBER_OF_FEDERATES; i++) {
@@ -2972,7 +2983,9 @@ tag_t lf_send_next_event_tag(environment_t* env, tag_t tag, bool wait_for_reply)
       wait_until_time_ns = original_tag.time;
     }
 
+    lf_begin_precise_wait();
     lf_clock_cond_timedwait(&env->event_q_changed, wait_until_time_ns);
+    lf_end_precise_wait();
 
     LF_PRINT_DEBUG("Wait finished or interrupted.");
 

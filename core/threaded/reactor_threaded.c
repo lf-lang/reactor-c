@@ -193,7 +193,17 @@ bool wait_until(instant_t wait_until_time, lf_cond_t* condition) {
     // returns 0 if it is awakened before the timeout. Hence, we want to run
     // it repeatedly until either it returns non-zero or the current
     // physical time matches or exceeds the logical time.
-    if (lf_clock_cond_timedwait(condition, wait_until_time) != LF_TIMEOUT) {
+    // Realtime only while blocked, and only when this wait is for real time.
+    // A lasting policy starves the federate's network thread and shutdown hangs.
+    // Fast execution does not change the scheduler.
+    if (!fast) {
+      lf_begin_precise_wait();
+    }
+    int wait_result = lf_clock_cond_timedwait(condition, wait_until_time);
+    if (!fast) {
+      lf_end_precise_wait();
+    }
+    if (wait_result != LF_TIMEOUT) {
       LF_PRINT_DEBUG("-------- wait_until interrupted before timeout.");
 
       // Wait did not time out, which means that there
@@ -1592,7 +1602,14 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   if (start_time_multiple > 0LL) {
     interval_t wait_duration = start_time - lf_time_physical();
     if (wait_duration > 0LL) {
+      // Fast runs still honor an aligned start time, but do not change scheduling.
+      if (!fast) {
+        lf_begin_precise_wait();
+      }
       lf_sleep(wait_duration);
+      if (!fast) {
+        lf_end_precise_wait();
+      }
     }
   }
 #endif

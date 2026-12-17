@@ -181,7 +181,13 @@ typedef enum {
 typedef struct {
   lf_scheduling_policy_type_t policy; // The scheduling policy
   int priority;                       // The priority, if applicable
-  interval_t time_slice;              // The time-slice allocated, if applicable.
+  /**
+   * Realtime computation budget in nanoseconds.
+   * On macOS this is the THREAD_TIME_CONSTRAINT_POLICY computation.
+   * 0 selects the default (2 ms). The kernel accepts 50 us to 50 ms.
+   * Ignored on Linux.
+   */
+  interval_t time_slice;
 } lf_scheduling_policy_t;
 
 /**
@@ -218,6 +224,13 @@ int lf_thread_set_priority(lf_thread_t thread, int priority);
  * @ref LF_SCHED_PRIORITY, which corresponds to SCHED_FIFO on Linux.
  * @ref LF_SCHED_TIMESLICE, which corresponds to SCHED_RR on Linux.
  * @ref LF_SCHED_FAIR, which corresponds to SCHED_OTHER on Linux.
+ *
+ * On macOS, the two realtime policies use THREAD_TIME_CONSTRAINT_POLICY.
+ * @ref lf_scheduling_policy_t::time_slice is the computation budget. The
+ * constraint is twice that budget and the period is 0 (aperiodic). A budget
+ * outside 50 us .. 50 ms is rejected. Priority is checked but does not
+ * change the Mach realtime rank; every such thread sits at the base
+ * realtime priority, which is what disables timer-coalescing postponement.
  *
  * @return int 0 on success, platform-specific error number otherwise.
  */
@@ -357,10 +370,30 @@ int _lf_clock_gettime(instant_t* t);
 /**
  * @brief Pause execution for a given duration.
  * @ingroup Platform
+ *
  * @param sleep_duration The duration.
  * @return 0 for success, or -1 for failure.
  */
 int lf_sleep(interval_t sleep_duration);
+
+/**
+ * @brief Ask macOS not to postpone the next timed wait on this thread.
+ * @ingroup Platform
+ *
+ * On macOS, lf_begin_precise_wait() puts the calling thread in the realtime
+ * scheduling band and lf_end_precise_wait() restores fair scheduling.
+ * The policy has to cover only the wait. Leaving it in place lets the thread
+ * starve the federate's network thread, and shutdown then hangs.
+ * A thread that is already realtime is left unchanged.
+ * Other platforms do nothing. The calls nest.
+ */
+#if defined(PLATFORM_Darwin)
+void lf_begin_precise_wait(void);
+void lf_end_precise_wait(void);
+#else
+static inline void lf_begin_precise_wait(void) {}
+static inline void lf_end_precise_wait(void) {}
+#endif
 
 /**
  * @brief Sleep until the given wakeup time.

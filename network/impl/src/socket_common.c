@@ -363,10 +363,12 @@ int write_to_socket(int socket, size_t num_bytes, unsigned char* buffer) {
   ssize_t bytes_written = 0;
   while (bytes_written < (ssize_t)num_bytes) {
     ssize_t more = write(socket, buffer + bytes_written, num_bytes - (size_t)bytes_written);
-    if (more <= 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+    if (more < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
       // The error codes EAGAIN or EWOULDBLOCK indicate
       // that we should try again (@see man errno).
       // The error code EINTR means the system call was interrupted before completing.
+      // A return of 0 is not one of these: write() does not set errno, and retrying
+      // would spin forever on a stale EINTR/EAGAIN while holding the caller's mutex.
       LF_PRINT_DEBUG("Writing to socket %d was blocked. Will try again.", socket);
       lf_sleep(DELAY_BETWEEN_SOCKET_RETRIES);
       continue;
@@ -374,8 +376,9 @@ int write_to_socket(int socket, size_t num_bytes, unsigned char* buffer) {
       // Connection closed (by peer or locally during shutdown).
       LF_PRINT_DEBUG("Socket %d closed during write.", socket);
       return -1;
-    } else if (more < 0) {
-      // A more serious error occurred.
+    } else if (more <= 0) {
+      // more < 0 with some other errno, or more == 0. A zero return does not
+      // set errno and must not be retried.
       lf_print_error("Writing to socket %d failed. With error: `%s`", socket, strerror(errno));
       return -1;
     }
@@ -416,13 +419,14 @@ int shutdown_socket(int* socket, bool read_before_closing) {
           ;
       }
     }
-    // Attempt to close the socket.
+    // Always close. shutdown() alone leaves the fd open, and a blocked read()
+    // on another thread is not reliably woken until the fd is closed.
     // NOTE: In all common TCP/IP stacks, there is a time period,
     // typically between 30 and 120 seconds, called the TIME_WAIT period,
     // before the port is released after this close. This is because
     // the OS is preventing another program from accidentally receiving
     // duplicated packets intended for this program.
-    if (result != 0 && close(*socket)) {
+    if (close(*socket) != 0) {
       // Close failed.
       LF_PRINT_LOG("Error while closing socket: %s\n", strerror(errno));
       result = -1;
