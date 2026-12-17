@@ -377,17 +377,22 @@ int _lf_clock_gettime(instant_t* t);
 int lf_sleep(interval_t sleep_duration);
 
 /**
- * @brief Ask macOS not to postpone later sleeps on this thread.
+ * @brief Ask macOS not to postpone the next timed wait on this thread.
  * @ingroup Platform
  *
- * On macOS this puts the calling thread in the realtime scheduling band.
- * The effect lasts for the thread. Other platforms do nothing.
- * The runtime calls this only when it will actually wait for physical time.
+ * On macOS, lf_begin_precise_wait() puts the calling thread in the realtime
+ * scheduling band and lf_end_precise_wait() restores fair scheduling.
+ * The policy has to cover only the wait. Leaving it in place lets the thread
+ * starve the federate's network thread, and shutdown then hangs.
+ * A thread that is already realtime is left unchanged.
+ * Other platforms do nothing. The calls nest.
  */
 #if defined(PLATFORM_Darwin)
-void lf_request_precise_sleep(void);
+void lf_begin_precise_wait(void);
+void lf_end_precise_wait(void);
 #else
-static inline void lf_request_precise_sleep(void) {}
+static inline void lf_begin_precise_wait(void) {}
+static inline void lf_end_precise_wait(void) {}
 #endif
 
 /**

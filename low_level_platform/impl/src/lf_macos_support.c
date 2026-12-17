@@ -22,6 +22,7 @@
 #if defined(__APPLE__)
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <stdbool.h>
 #include <stdint.h>
 
 /**
@@ -78,29 +79,66 @@ static int set_time_constraint_policy(thread_port_t mach_thread, interval_t time
 
 #if defined(__APPLE__)
 /**
- * Put this thread in the realtime band so its later sleeps are not postponed
- * by timer coalescing. The caller decides whether a fast run should skip this.
- * The Mach policy is per thread, so the once-only guard is too.
+ * True when this thread is already in the realtime band, so a precise wait
+ * must not change its policy and must not restore fair scheduling afterward.
  */
-void lf_request_precise_sleep(void) {
-  static _Thread_local int enabled = 0;
-  if (enabled) {
+static bool thread_is_realtime(thread_port_t thread) {
+  if (thread == MACH_PORT_NULL) {
+    return false;
+  }
+  thread_time_constraint_policy_data_t info;
+  mach_msg_type_number_t count = THREAD_TIME_CONSTRAINT_POLICY_COUNT;
+  boolean_t get_default = FALSE;
+  kern_return_t result =
+      thread_policy_get(thread, THREAD_TIME_CONSTRAINT_POLICY, (thread_policy_t)&info, &count, &get_default);
+  // get_default is TRUE when the thread is not realtime. The kernel then
+  // returns the default template instead of this thread's policy.
+  return result == KERN_SUCCESS && !get_default;
+}
+
+static void restore_fair_policy(thread_port_t thread) {
+  if (thread == MACH_PORT_NULL) {
     return;
   }
-  enabled = 1;
+  thread_extended_policy_data_t fair = {.timeshare = TRUE};
+  thread_policy_set(thread, THREAD_EXTENDED_POLICY, (thread_policy_t)&fair, THREAD_EXTENDED_POLICY_COUNT);
+}
 
+// Depth is per thread because each thread's Mach policy is its own.
+// promoted is 1 only when the outermost begin changed this thread's policy.
+static _Thread_local int precise_wait_depth = 0;
+static _Thread_local int precise_wait_promoted = 0;
+
+void lf_begin_precise_wait(void) {
+  if (precise_wait_depth++ > 0) {
+    return;
+  }
   thread_port_t self = mach_thread_self();
-  int result = set_time_constraint_policy(self, 0);
+  if (!thread_is_realtime(self) && set_time_constraint_policy(self, 0) == 0) {
+    precise_wait_promoted = 1;
+  }
   if (self != MACH_PORT_NULL) {
     mach_port_deallocate(mach_task_self(), self);
   }
-  if (result != 0) {
-    lf_print_error(
-        "Failed to set macOS realtime scheduling policy (%d). Timed waits keep the default coalescing delay.", result);
+}
+
+void lf_end_precise_wait(void) {
+  if (precise_wait_depth == 0 || --precise_wait_depth > 0) {
+    return;
+  }
+  if (!precise_wait_promoted) {
+    return;
+  }
+  precise_wait_promoted = 0;
+  thread_port_t self = mach_thread_self();
+  restore_fair_policy(self);
+  if (self != MACH_PORT_NULL) {
+    mach_port_deallocate(mach_task_self(), self);
   }
 }
 #else
-void lf_request_precise_sleep(void) {}
+void lf_begin_precise_wait(void) {}
+void lf_end_precise_wait(void) {}
 #endif // defined(__APPLE__)
 
 #if defined LF_SINGLE_THREADED

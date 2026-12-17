@@ -79,7 +79,10 @@ void lf_set_present(lf_port_base_t* port) {
 int wait_until(environment_t* env, instant_t wakeup_time) {
   if (!fast) {
     LF_PRINT_LOG("Waiting for elapsed logical time " PRINTF_TIME ".", wakeup_time - start_time);
-    return lf_clock_interruptable_sleep_until_locked(env, wakeup_time);
+    lf_begin_precise_wait();
+    int result = lf_clock_interruptable_sleep_until_locked(env, wakeup_time);
+    lf_end_precise_wait();
+    return result;
   }
   return 0;
 }
@@ -351,10 +354,6 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   LF_PRINT_DEBUG("Processing command line arguments.");
   if (process_args(default_argc, default_argv) && process_args(argc, argv)) {
     LF_PRINT_DEBUG("Processed command line arguments.");
-    // Do this before any sleep. Fast runs do not wait for physical time.
-    if (!fast) {
-      lf_request_precise_sleep();
-    }
     LF_PRINT_DEBUG("Registering the termination function.");
     if (atexit(termination) != 0) {
       lf_print_warning("Failed to register termination function!");
@@ -390,7 +389,14 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
     if (start_time_multiple > 0LL) {
       interval_t wait_duration = start_time - lf_time_physical();
       if (wait_duration > 0LL) {
+        // Fast runs still honor an aligned start time, but do not change scheduling.
+        if (!fast) {
+          lf_begin_precise_wait();
+        }
         lf_sleep(wait_duration);
+        if (!fast) {
+          lf_end_precise_wait();
+        }
       }
     }
 #endif

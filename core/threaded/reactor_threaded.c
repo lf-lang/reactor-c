@@ -193,7 +193,17 @@ bool wait_until(instant_t wait_until_time, lf_cond_t* condition) {
     // returns 0 if it is awakened before the timeout. Hence, we want to run
     // it repeatedly until either it returns non-zero or the current
     // physical time matches or exceeds the logical time.
-    if (lf_clock_cond_timedwait(condition, wait_until_time) != LF_TIMEOUT) {
+    // Realtime only while blocked, and only when this wait is for real time.
+    // A lasting policy starves the federate's network thread and shutdown hangs.
+    // Fast execution does not change the scheduler.
+    if (!fast) {
+      lf_begin_precise_wait();
+    }
+    int wait_result = lf_clock_cond_timedwait(condition, wait_until_time);
+    if (!fast) {
+      lf_end_precise_wait();
+    }
+    if (wait_result != LF_TIMEOUT) {
       LF_PRINT_DEBUG("-------- wait_until interrupted before timeout.");
 
       // Wait did not time out, which means that there
@@ -860,29 +870,6 @@ static void _lf_worker_do_work(environment_t* env, int worker_number) {
 }
 
 /**
- * On macOS, put this thread in the realtime band so pthread_cond_timedwait is
- * not postponed by timer coalescing. time_slice 0 selects the default 2 ms
- * computation budget. Linux keeps its existing scheduler.
- */
-static void enable_precise_waits(void) {
-#ifdef PLATFORM_Darwin
-  // Fast execution does not wait for physical time, so leave the scheduler alone.
-  if (fast) {
-    return;
-  }
-  lf_scheduling_policy_t policy;
-  policy.policy = LF_SCHED_PRIORITY;
-  policy.priority = LF_SCHED_MAX_PRIORITY;
-  policy.time_slice = 0;
-  int result = lf_thread_set_scheduling_policy(lf_thread_self(), &policy);
-  if (result != 0) {
-    lf_print_error(
-        "Failed to set macOS realtime scheduling policy (%d). Timed waits keep the default coalescing delay.", result);
-  }
-#endif
-}
-
-/**
  * Worker thread for the thread pool. Its argument is the environment within which is working
  * The very first worker per environment/enclave is in charge of synchronizing with
  * the other enclaves by getting a TAG to (0,0) this might block until upstream enclaves
@@ -892,7 +879,6 @@ static void enable_precise_waits(void) {
  */
 static void* worker(void* arg) {
   initialize_lf_thread_id();
-  enable_precise_waits();
   environment_t* env = (environment_t*)arg;
   LF_MUTEX_LOCK(&env->mutex);
 
@@ -1489,9 +1475,6 @@ static void determine_number_of_workers(void) {
 static void* initialize_environments(void* arg) {
   environment_t* env = (environment_t*)arg;
 
-  // This thread waits for the start tag before it becomes worker 0.
-  enable_precise_waits();
-
   // Initialize the watchdogs on this environment.
   _lf_initialize_watchdogs(env);
 
@@ -1576,11 +1559,6 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   if (!(process_args(default_argc, default_argv) && process_args(argc, argv))) {
     return -1;
   }
-  // The main thread sleeps until an aligned start time before workers exist.
-  // Fast runs do not wait for physical time. Workers repeat this for themselves.
-  if (!fast) {
-    lf_request_precise_sleep();
-  }
 
   // Register the termination function
   if (atexit(termination) != 0) {
@@ -1624,7 +1602,14 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   if (start_time_multiple > 0LL) {
     interval_t wait_duration = start_time - lf_time_physical();
     if (wait_duration > 0LL) {
+      // Fast runs still honor an aligned start time, but do not change scheduling.
+      if (!fast) {
+        lf_begin_precise_wait();
+      }
       lf_sleep(wait_duration);
+      if (!fast) {
+        lf_end_precise_wait();
+      }
     }
   }
 #endif
