@@ -16,6 +16,7 @@
 #include "python_tag.h"
 #include "python_time.h"
 #include "reactor.h"
+#include "reactor_common.h"
 #include "tag.h"
 #include "util.h"
 #include "environment.h"
@@ -23,6 +24,9 @@
 #include "tracepoint.h"
 #ifdef FEDERATED
 #include "federate.h"
+// Defined in reactor_common.c. Set before resigning so the RTI listener treats
+// the disconnect as shutdown rather than an RTI failure.
+extern bool _lf_termination_executed;
 #endif
 
 ////////////// Global variables ///////////////
@@ -722,6 +726,19 @@ PyObject* py_lf_thread_id(PyObject* self, PyObject* args) {
 //////////////////////////////////////////////////////////////
 ///////////// Main function callable from Python code
 
+#ifdef FEDERATED
+/**
+ * Send MSG_TYPE_RESIGN and join the RTI listener.
+ *
+ * Python's generated main() exits with os._exit, which skips the C atexit
+ * handler that normally does this. Called with the GIL released.
+ */
+static void py_resign_before_python_exit(void) {
+  _lf_termination_executed = true;
+  lf_terminate_execution(top_level_environment);
+}
+#endif
+
 PyObject* py_main(PyObject* self, PyObject* py_args) {
 
   LF_PRINT_DEBUG("Initializing main.");
@@ -761,6 +778,15 @@ PyObject* py_main(PyObject* self, PyObject* py_args) {
   if (status != 0) {
     exit(status);
   }
+
+#ifdef FEDERATED
+  // Generated Python main() registers os._exit with atexit. That skips the C
+  // termination handler, so the federate never sends MSG_TYPE_RESIGN and the
+  // RTI can stay up after this process has already disappeared.
+  // Resign and join the RTI listener before returning to Python.
+  Py_BEGIN_ALLOW_THREADS py_resign_before_python_exit();
+  Py_END_ALLOW_THREADS;
+#endif
 
   Py_INCREF(Py_None);
   return Py_None;
