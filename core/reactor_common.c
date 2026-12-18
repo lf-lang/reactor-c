@@ -1598,6 +1598,14 @@ void termination(void) {
     free_local_rti();
 #endif
   }
+#if defined(PLATFORM_PATMOS) && !defined(LF_SINGLE_THREADED)
+  // The threaded runtime sets this only after all LF workers have exited. Keep
+  // the counters allocated on abnormal termination, when runtime threads may
+  // still be using them.
+  if (_lf_normal_termination) {
+    free_lf_patmos_core_configuration();
+  }
+#endif
 }
 
 index_t lf_combine_deadline_and_level(interval_t deadline, int level) {
