@@ -1480,7 +1480,6 @@ static void determine_number_of_workers(void) {
     _lf_number_of_workers = max_workers;
   }
 #endif
-
 }
 
 /**
