@@ -29,6 +29,8 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 #endif
 
 #include "platform/lf_unix_clock_support.h"
+
+#if defined(__APPLE__)
 #include "logging.h"
 #include "logging_macros.h"
 
@@ -76,6 +78,10 @@ void lf_disable_timer_coalescing(void) {
     LF_PRINT_DEBUG("Disabled timer coalescing for the calling thread.");
   }
 }
+#else
+// The "Mac" platform can be compiled on a non-Apple host, where Mach APIs are unavailable.
+void lf_disable_timer_coalescing(void) {}
+#endif // defined(__APPLE__)
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
