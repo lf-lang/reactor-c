@@ -211,7 +211,13 @@ int lf_thread_create(lf_thread_t* thread, void* (*lf_thread)(void*), void* argum
   return result;
 }
 
-int lf_thread_join(lf_thread_t thread, void** thread_return) { return pthread_join(thread.handle, thread_return); }
+int lf_thread_join(lf_thread_t thread, void** thread_return) {
+  // Patmos pthread_join does not reliably populate the thread return-value
+  // slot. Lingua Franca workers return NULL, and callers only use return
+  // values on platforms that provide them reliably.
+  (void)thread_return;
+  return pthread_join(thread.handle, NULL);
+}
 
 // Patmos pthreads are assigned to a specific core by pthread_create(). Since
 // they do not migrate, the hardware core ID is also a stable logical thread ID.
