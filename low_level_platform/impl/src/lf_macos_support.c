@@ -29,6 +29,53 @@ int lf_thread_set_scheduling_policy(lf_thread_t thread, lf_scheduling_policy_t* 
 #endif
 
 #include "platform/lf_unix_clock_support.h"
+#include "logging.h"
+#include "logging_macros.h"
+
+#include <stdbool.h>
+#include <pthread.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
+
+// Real-time policy parameters for threads that perform timed waits.
+// The computation is the CPU time the thread may use before it can be preempted,
+// and the constraint is the latency within which that computation should complete.
+#define LF_MACOS_RT_COMPUTATION_NS MSEC(5)
+#define LF_MACOS_RT_CONSTRAINT_NS MSEC(10)
+
+static uint32_t ns_to_mach_absolute_time(interval_t ns, const mach_timebase_info_data_t* timebase) {
+  return (uint32_t)((ns * timebase->denom) / timebase->numer);
+}
+
+void lf_disable_timer_coalescing(void) {
+  static _Thread_local bool attempted = false;
+  if (attempted) {
+    return;
+  }
+  attempted = true;
+
+  mach_timebase_info_data_t timebase;
+  if (mach_timebase_info(&timebase) != KERN_SUCCESS || timebase.numer == 0) {
+    lf_print_warning("Could not get the Mach timebase. Timer coalescing remains enabled.");
+    return;
+  }
+  // macOS coalesces timers for ordinary threads (allowing wakeups up to 1/8 of the wait
+  // duration late, capped at 1 ms), but not for threads with the real-time policy.
+  thread_time_constraint_policy_data_t policy = {
+      .period = 0,
+      .computation = ns_to_mach_absolute_time(LF_MACOS_RT_COMPUTATION_NS, &timebase),
+      .constraint = ns_to_mach_absolute_time(LF_MACOS_RT_CONSTRAINT_NS, &timebase),
+      .preemptible = TRUE,
+  };
+  kern_return_t result = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                                           (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+  if (result != KERN_SUCCESS) {
+    lf_print_warning("Failed to set real-time thread policy (error %d). Timer coalescing remains enabled.", result);
+  } else {
+    LF_PRINT_DEBUG("Disabled timer coalescing for the calling thread.");
+  }
+}
 
 // See `man 2 clock_nanosleep` for return values
 int lf_sleep(interval_t sleep_duration) {
