@@ -40,6 +40,11 @@ PyObject* global_pickler = NULL;
 
 environment_t* top_level_environment = NULL;
 
+// Set at the start of termination(), after which reactors and environments may be freed.
+// Checking it while holding the GIL is race-free because py_main() holds the GIL while
+// calling termination().
+extern bool _lf_termination_executed;
+
 //////////// schedule Function(s) /////////////
 
 PyObject* py_schedule(PyObject* self, PyObject* args) {
@@ -49,6 +54,12 @@ PyObject* py_schedule(PyObject* self, PyObject* args) {
 
   if (!PyArg_ParseTuple(args, "L|O", &offset, &value))
     return NULL;
+
+  // A Python thread may outlive the runtime, e.g. an asynchronous callback
+  // that fires after the program has stopped. Its action may have been freed.
+  if (_lf_termination_executed) {
+    Py_RETURN_NONE;
+  }
 
   lf_action_base_t* action = (lf_action_base_t*)PyCapsule_GetPointer(act->action, "action");
   if (action == NULL) {
@@ -116,6 +127,9 @@ int lf_reactor_c_main(int argc, const char* argv[]);
  * Stop execution at the conclusion of the current logical time.
  */
 PyObject* py_request_stop(PyObject* self, PyObject* args) {
+  if (_lf_termination_executed) {
+    Py_RETURN_NONE;
+  }
   lf_request_stop();
 
   Py_INCREF(Py_None);
