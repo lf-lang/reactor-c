@@ -180,6 +180,9 @@ void lf_set_present(lf_port_base_t* port) {
 
 bool wait_until(instant_t wait_until_time, lf_cond_t* condition) {
   if (!fast || (wait_until_time == FOREVER && keepalive_specified)) {
+    if (!fast) {
+      lf_disable_timer_coalescing();
+    }
     LF_PRINT_DEBUG("-------- Waiting until physical time " PRINTF_TIME, wait_until_time - start_time);
     // Check whether we actually need to wait, or if we have already passed the timepoint.
     interval_t wait_duration = wait_until_time - lf_time_physical();
@@ -1592,6 +1595,9 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
   if (start_time_multiple > 0LL) {
     interval_t wait_duration = start_time - lf_time_physical();
     if (wait_duration > 0LL) {
+      if (!fast) {
+        lf_disable_timer_coalescing();
+      }
       lf_sleep(wait_duration);
     }
   }

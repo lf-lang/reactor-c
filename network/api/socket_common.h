@@ -57,6 +57,34 @@
 #define UDP_TIMEOUT_TIME SEC(1)
 
 /**
+ * @brief Idle time before TCP keepalive probes are sent on an accepted connection.
+ * @ingroup Network
+ *
+ * Keepalive lets a blocked reader detect a peer that has vanished without its FIN or RST
+ * reaching this host (e.g., a reset that the operating system rate-limited, or a crashed host).
+ * Probes are answered by the peer's kernel, so a busy but live peer is never disconnected.
+ * A dead peer is detected after roughly TCP_KEEPALIVE_IDLE_TIME
+ * + TCP_KEEPALIVE_COUNT * TCP_KEEPALIVE_INTERVAL.
+ *
+ * Default value is 10 secs.
+ */
+#define TCP_KEEPALIVE_IDLE_TIME SEC(10)
+
+/**
+ * @brief Time between unanswered TCP keepalive probes.
+ * @ingroup Network
+ *
+ * Default value is 5 secs.
+ */
+#define TCP_KEEPALIVE_INTERVAL SEC(5)
+
+/**
+ * @brief Number of unanswered TCP keepalive probes before the connection is dropped.
+ * @ingroup Network
+ */
+#define TCP_KEEPALIVE_COUNT 6
+
+/**
  * @brief Time between a federate's attempts to connect to the RTI.
  * @ingroup Network
  */
@@ -207,6 +235,9 @@ int create_socket_server(uint16_t port, int* final_socket, uint16_t* final_port,
  * This blocks until a connection is successfully accepted. If an error occurs that is not
  * temporary (e.g., `EAGAIN` or `EWOULDBLOCK`), it reports the error and exits. Temporary
  * errors cause the function to retry accepting the connection.
+ * TCP keepalive is enabled on the accepted socket so that a reader blocked on it is
+ * eventually unblocked if the peer disappears without closing the connection
+ * (see @ref TCP_KEEPALIVE_IDLE_TIME).
  *
  * @param socket The server socket file descriptor that is listening for incoming connections.
  * @return The file descriptor for the newly accepted socket on success, or -1 on failure

@@ -78,6 +78,7 @@ void lf_set_present(lf_port_base_t* port) {
  */
 int wait_until(environment_t* env, instant_t wakeup_time) {
   if (!fast) {
+    lf_disable_timer_coalescing();
     LF_PRINT_LOG("Waiting for elapsed logical time " PRINTF_TIME ".", wakeup_time - start_time);
     return lf_clock_interruptable_sleep_until_locked(env, wakeup_time);
   }
@@ -386,6 +387,9 @@ int lf_reactor_c_main(int argc, const char* argv[]) {
     if (start_time_multiple > 0LL) {
       interval_t wait_duration = start_time - lf_time_physical();
       if (wait_duration > 0LL) {
+        if (!fast) {
+          lf_disable_timer_coalescing();
+        }
         lf_sleep(wait_duration);
       }
     }
