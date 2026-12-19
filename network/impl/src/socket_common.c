@@ -81,6 +81,46 @@ static void set_socket_timeout_option(int socket_descriptor, struct timeval* tim
 }
 
 /**
+ * Enable TCP keepalive on a connected socket so that a dead peer is eventually detected.
+ * Failures are reported but not fatal because keepalive is only a safety net.
+ * @param socket_descriptor The file descriptor of a connected TCP socket.
+ */
+static void set_socket_keepalive_option(int socket_descriptor) {
+#if defined(SO_KEEPALIVE)
+  int true_variable = 1;
+  if (setsockopt(socket_descriptor, SOL_SOCKET, SO_KEEPALIVE, &true_variable, sizeof(int)) < 0) {
+    lf_print_warning("Failed to set SO_KEEPALIVE option on the socket: %s.", strerror(errno));
+    return;
+  }
+  int idle = (int)(TCP_KEEPALIVE_IDLE_TIME / BILLION);
+#if defined(TCP_KEEPIDLE)
+  if (setsockopt(socket_descriptor, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(int)) < 0) {
+    lf_print_warning("Failed to set TCP_KEEPIDLE option on the socket: %s.", strerror(errno));
+  }
+#elif defined(TCP_KEEPALIVE)
+  // macOS name for the idle time before keepalive probes start.
+  if (setsockopt(socket_descriptor, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(int)) < 0) {
+    lf_print_warning("Failed to set TCP_KEEPALIVE option on the socket: %s.", strerror(errno));
+  }
+#endif
+#if defined(TCP_KEEPINTVL)
+  int interval = (int)(TCP_KEEPALIVE_INTERVAL / BILLION);
+  if (setsockopt(socket_descriptor, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(int)) < 0) {
+    lf_print_warning("Failed to set TCP_KEEPINTVL option on the socket: %s.", strerror(errno));
+  }
+#endif
+#if defined(TCP_KEEPCNT)
+  int count = TCP_KEEPALIVE_COUNT;
+  if (setsockopt(socket_descriptor, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(int)) < 0) {
+    lf_print_warning("Failed to set TCP_KEEPCNT option on the socket: %s.", strerror(errno));
+  }
+#endif
+#else
+  (void)socket_descriptor;
+#endif // defined(SO_KEEPALIVE)
+}
+
+/**
  * Assign a port to the socket, and bind the socket.
  *
  * @param socket_descriptor The file descriptor of the socket to be bound to an address and port.
@@ -196,6 +236,7 @@ int accept_socket(int socket) {
     socket_id = accept(socket, &client_fd, &client_length);
     if (socket_id >= 0) {
       // Got a socket
+      set_socket_keepalive_option(socket_id);
       break;
     } else if (socket_id < 0 && (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
       // ECONNABORTED: a connection was aborted before accept() could complete — not fatal.
