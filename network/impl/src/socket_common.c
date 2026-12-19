@@ -463,7 +463,7 @@ int shutdown_socket(int* socket, bool read_before_closing) {
     // before the port is released after this close. This is because
     // the OS is preventing another program from accidentally receiving
     // duplicated packets intended for this program.
-    if (result != 0 && close(*socket)) {
+    if (close(*socket)) {
       // Close failed.
       LF_PRINT_LOG("Error while closing socket: %s\n", strerror(errno));
       result = -1;

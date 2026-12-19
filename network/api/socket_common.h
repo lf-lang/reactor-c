@@ -412,11 +412,9 @@ void init_shutdown_mutex(void);
  * @ingroup Network
  *
  * If `read_before_closing` is false, this calls `shutdown` with `SHUT_RDWR`, shutting down both directions.
- * If this fails, then it calls `close`.
  * If read_before_closing is true, this calls `shutdown` with `SHUT_WR`, only disallowing further writing.
- * If this succeeds, then it calls `read` until an `EOF` is received and discards all received bytes,
- * otherwise it calls `close`.
- * In all cases, the socket ID pointed to by the `socket` argument is set to -1.
+ * If this succeeds, then it calls `read` until an `EOF` is received and discards all received bytes.
+ * In all cases, it then calls `close` and sets the socket ID pointed to by the `socket` argument to -1.
  *
  * @param socket Pointer to the socket descriptor to shutdown and close.
  * @param read_before_closing If true, read until EOF before closing the socket.
