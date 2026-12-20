@@ -1,6 +1,7 @@
 var low__level__platform_8h =
 [
     [ "DEPRECATED", "low__level__platform_8h.html#af67a6ff1a54b41b2a6e4bd36bc47b118", null ],
+    [ "lf_disable_timer_coalescing", "group__Platform.html#ga6c336aa7dd6466e66eedfd38b1d7374f", null ],
     [ "LF_SCHED_MAX_PRIORITY", "low__level__platform_8h.html#a71c1286f39f3cca4453fcefc5f4a8b4b", null ],
     [ "LF_SCHED_MIN_PRIORITY", "low__level__platform_8h.html#aa9693e6d23d87f8b7832493cbc911344", null ],
     [ "LF_TIMEOUT", "low__level__platform_8h.html#a2cb0837301dbf928d9e6a4753e0fb52e", null ],

@@ -136,6 +136,11 @@ Data Structures</h2></td></tr>
 <tr class="memitem:lf_5Fscheduling_5Fpolicy_5Ft" id="r_lf_5Fscheduling_5Fpolicy_5Ft"><td class="memItemLeft">struct &#160;</td><td class="memItemRight"><a class="el" href="structlf__scheduling__policy__t.html">lf_scheduling_policy_t</a></td></tr>
 <tr class="memdesc:"><td class="mdescLeft">&#160;</td><td class="mdescRight">A struct supporting thread scheduling policies.  <a href="structlf__scheduling__policy__t.html#details">More...</a><br /></td></tr>
 </table><table class="memberdecls">
+<tr class="heading"><td colspan="2"><h2 id="header-define-members" class="groupheader"><a id="define-members" name="define-members"></a>
+Macros</h2></td></tr>
+<tr class="memitem:ga6c336aa7dd6466e66eedfd38b1d7374f" id="r_ga6c336aa7dd6466e66eedfd38b1d7374f"><td class="memItemLeft">#define&#160;</td><td class="memItemRight"><a class="el" href="#ga6c336aa7dd6466e66eedfd38b1d7374f">lf_disable_timer_coalescing</a>()</td></tr>
+<tr class="memdesc:ga6c336aa7dd6466e66eedfd38b1d7374f"><td class="mdescLeft">&#160;</td><td class="mdescRight">Request that timed waits by the calling thread not be subject to timer coalescing.  <br /></td></tr>
+</table><table class="memberdecls">
 <tr class="heading"><td colspan="2"><h2 id="header-typedef-members" class="groupheader"><a id="typedef-members" name="typedef-members"></a>
 Typedefs</h2></td></tr>
 <tr class="memitem:ga8cb87ba531decc7a525fe20e8586e300" id="r_ga8cb87ba531decc7a525fe20e8586e300"><td class="memItemLeft">typedef void *&#160;</td><td class="memItemRight"><a class="el" href="#ga8cb87ba531decc7a525fe20e8586e300">lf_platform_mutex_ptr_t</a></td></tr>
@@ -217,7 +222,31 @@ Functions</h2></td></tr>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>API for functions that have platform-specific implementations. </p>
 <p>These functions are not meant to be used directly by users, but are useful for developers. They are used to implement the platform-independent API for specific platforms. </p>
-</div><a name="doc-typedef-members" id="doc-typedef-members"></a><h2 id="header-doc-typedef-members" class="groupheader">Typedef Documentation</h2>
+</div><a name="doc-define-members" id="doc-define-members"></a><h2 id="header-doc-define-members" class="groupheader">Macro Definition Documentation</h2>
+<a id="ga6c336aa7dd6466e66eedfd38b1d7374f" name="ga6c336aa7dd6466e66eedfd38b1d7374f"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#ga6c336aa7dd6466e66eedfd38b1d7374f">&#9670;&#160;</a></span>lf_disable_timer_coalescing</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">#define lf_disable_timer_coalescing</td>
+          <td>(</td>
+          <td class="paramname"><span class="paramname"><em></em></span></td><td>)</td>
+          <td></td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p><code>#include &lt;<a class="el" href="low__level__platform_8h.html">low_level_platform.h</a>&gt;</code></p>
+<b>Value:</b><div class="fragment"><div class="line">((void)0)</div>
+</div><!-- fragment -->
+<p>Request that timed waits by the calling thread not be subject to timer coalescing. </p>
+<p>On macOS, the kernel coalesces timers of ordinary threads, which can cause wakeups to be late by hundreds of microseconds. This function gives the calling thread a real-time scheduling policy, which exempts its timers from coalescing. Only the first call on a given thread has any effect. On other platforms, this does nothing. </p>
+
+</div>
+</div>
+<a name="doc-typedef-members" id="doc-typedef-members"></a><h2 id="header-doc-typedef-members" class="groupheader">Typedef Documentation</h2>
 <a id="ga8cb87ba531decc7a525fe20e8586e300" name="ga8cb87ba531decc7a525fe20e8586e300"></a>
 <h2 class="memtitle"><span class="permalink"><a href="#ga8cb87ba531decc7a525fe20e8586e300">&#9670;&#160;</a></span>lf_platform_mutex_ptr_t</h2>
 

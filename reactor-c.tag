@@ -4008,6 +4008,13 @@
     </member>
     <member kind="define">
       <type>#define</type>
+      <name>lf_disable_timer_coalescing</name>
+      <anchorfile>group__Platform.html</anchorfile>
+      <anchor>ga6c336aa7dd6466e66eedfd38b1d7374f</anchor>
+      <arglist>()</arglist>
+    </member>
+    <member kind="define">
+      <type>#define</type>
       <name>LF_SCHED_MAX_PRIORITY</name>
       <anchorfile>low__level__platform_8h.html</anchorfile>
       <anchor>a71c1286f39f3cca4453fcefc5f4a8b4b</anchor>
@@ -6590,6 +6597,13 @@
       <name>received_stop_request_from_rti</name>
       <anchorfile>structfederate__instance__t.html</anchorfile>
       <anchor>ae9ecde30fae3a2487757a7bbb33e918e</anchor>
+      <arglist></arglist>
+    </member>
+    <member kind="variable">
+      <type>int</type>
+      <name>resigned</name>
+      <anchorfile>structfederate__instance__t.html</anchorfile>
+      <anchor>a0091eee3d7c75f2d1f096cb1daec90e1</anchor>
       <arglist></arglist>
     </member>
     <member kind="variable">
@@ -10186,6 +10200,13 @@
     <file path="/Users/runner/work/reactor-c/reactor-c/low_level_platform/api/">low_level_platform.h</file>
     <file path="/Users/runner/work/reactor-c/reactor-c/platform/api/">platform.h</file>
     <class kind="struct">lf_scheduling_policy_t</class>
+    <member kind="define">
+      <type>#define</type>
+      <name>lf_disable_timer_coalescing</name>
+      <anchorfile>group__Platform.html</anchorfile>
+      <anchor>ga6c336aa7dd6466e66eedfd38b1d7374f</anchor>
+      <arglist>()</arglist>
+    </member>
     <member kind="typedef">
       <type>void *</type>
       <name>lf_platform_mutex_ptr_t</name>

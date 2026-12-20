@@ -8,6 +8,7 @@ var group__Platform =
       [ "priority", "structlf__scheduling__policy__t.html#a841601dc7442af1fc4b89fb658915907", null ],
       [ "time_slice", "structlf__scheduling__policy__t.html#a15dbf1952ebdd232040fa334af433d0e", null ]
     ] ],
+    [ "lf_disable_timer_coalescing", "group__Platform.html#ga6c336aa7dd6466e66eedfd38b1d7374f", null ],
     [ "lf_platform_mutex_ptr_t", "group__Platform.html#ga8cb87ba531decc7a525fe20e8586e300", null ],
     [ "lf_scheduling_policy_type_t", "group__Platform.html#gadc74ec49eb5cc6eceda1447090d61ab6", [
       [ "LF_SCHED_FAIR", "group__Platform.html#ggadc74ec49eb5cc6eceda1447090d61ab6aad0c30324e2299f1ab579a9db51ae994", null ],

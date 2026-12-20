@@ -1351,6 +1351,11 @@
             </Subnodes>
            </Node>
            <Node>
+            <Name>lf_disable_timer_coalescing</Name>
+            <Path>group__Platform.html</Path>
+            <Anchor>ga6c336aa7dd6466e66eedfd38b1d7374f</Anchor>
+           </Node>
+           <Node>
             <Name>lf_platform_mutex_ptr_t</Name>
             <Path>group__Platform.html</Path>
             <Anchor>ga8cb87ba531decc7a525fe20e8586e300</Anchor>
@@ -4098,6 +4103,11 @@
               <Anchor>ae9ecde30fae3a2487757a7bbb33e918e</Anchor>
              </Node>
              <Node>
+              <Name>resigned</Name>
+              <Path>structfederate__instance__t.html</Path>
+              <Anchor>a0091eee3d7c75f2d1f096cb1daec90e1</Anchor>
+             </Node>
+             <Node>
               <Name>rti_failed</Name>
               <Path>structfederate__instance__t.html</Path>
               <Anchor>a8971ec2b809f1dfab99c4310c899b5c7</Anchor>
@@ -6525,6 +6535,11 @@
               <Name>received_stop_request_from_rti</Name>
               <Path>structfederate__instance__t.html</Path>
               <Anchor>ae9ecde30fae3a2487757a7bbb33e918e</Anchor>
+             </Node>
+             <Node>
+              <Name>resigned</Name>
+              <Path>structfederate__instance__t.html</Path>
+              <Anchor>a0091eee3d7c75f2d1f096cb1daec90e1</Anchor>
              </Node>
              <Node>
               <Name>rti_failed</Name>
@@ -11636,6 +11651,11 @@
                             <Name>DEPRECATED</Name>
                             <Path>low__level__platform_8h.html</Path>
                             <Anchor>af67a6ff1a54b41b2a6e4bd36bc47b118</Anchor>
+                           </Node>
+                           <Node>
+                            <Name>lf_disable_timer_coalescing</Name>
+                            <Path>group__Platform.html</Path>
+                            <Anchor>ga6c336aa7dd6466e66eedfd38b1d7374f</Anchor>
                            </Node>
                            <Node>
                             <Name>LF_SCHED_MAX_PRIORITY</Name>
