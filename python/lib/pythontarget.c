@@ -16,6 +16,7 @@
 #include "python_tag.h"
 #include "python_time.h"
 #include "reactor.h"
+#include "reactor_common.h"
 #include "tag.h"
 #include "util.h"
 #include "environment.h"
@@ -39,6 +40,11 @@ PyObject* global_pickler = NULL;
 
 environment_t* top_level_environment = NULL;
 
+// Set at the start of termination(), after which reactors and environments may be freed.
+// Checking it while holding the GIL is race-free because py_main() holds the GIL while
+// calling termination().
+extern bool _lf_termination_executed;
+
 //////////// schedule Function(s) /////////////
 
 PyObject* py_schedule(PyObject* self, PyObject* args) {
@@ -48,6 +54,12 @@ PyObject* py_schedule(PyObject* self, PyObject* args) {
 
   if (!PyArg_ParseTuple(args, "L|O", &offset, &value))
     return NULL;
+
+  // A Python thread may outlive the runtime, e.g. an asynchronous callback
+  // that fires after the program has stopped. Its action may have been freed.
+  if (_lf_termination_executed) {
+    Py_RETURN_NONE;
+  }
 
   lf_action_base_t* action = (lf_action_base_t*)PyCapsule_GetPointer(act->action, "action");
   if (action == NULL) {
@@ -115,6 +127,9 @@ int lf_reactor_c_main(int argc, const char* argv[]);
  * Stop execution at the conclusion of the current logical time.
  */
 PyObject* py_request_stop(PyObject* self, PyObject* args) {
+  if (_lf_termination_executed) {
+    Py_RETURN_NONE;
+  }
   lf_request_stop();
 
   Py_INCREF(Py_None);
@@ -753,10 +768,12 @@ PyObject* py_main(PyObject* self, PyObject* py_args) {
   Py_BEGIN_ALLOW_THREADS status = lf_reactor_c_main(argc, argv);
   Py_END_ALLOW_THREADS
 
-#ifdef LF_TRACE
-  // Ensure trace buffers are flushed for Python runs
-  lf_tracing_global_shutdown();
-#endif
+  // The generated Python main() exits via os._exit(), which skips the atexit
+  // termination handler registered by the runtime, so invoke it here instead.
+  // Without this, a federate never resigns from the RTI or flushes its trace.
+  // This must hold the GIL because freeing remaining tokens decrements
+  // Python reference counts.
+  termination();
 
   if (status != 0) {
     exit(status);
