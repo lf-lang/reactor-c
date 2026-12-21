@@ -781,11 +781,10 @@ static bool _lf_worker_handle_STP_violation_for_reaction(environment_t* env, int
  * @return true if a violation occurred and was handled. false otherwise.
  */
 static bool _lf_worker_handle_violations(environment_t* env, int worker_number, reaction_t* reaction) {
-  bool violation = false;
-
-  violation = _lf_worker_handle_STP_violation_for_reaction(env, worker_number, reaction) ||
-              _lf_worker_handle_deadline_violation_for_reaction(env, worker_number, reaction);
-  return violation;
+  // Both handlers may be invoked for the same reaction, so both checks must be evaluated.
+  bool stp_violation = _lf_worker_handle_STP_violation_for_reaction(env, worker_number, reaction);
+  bool deadline_violation = _lf_worker_handle_deadline_violation_for_reaction(env, worker_number, reaction);
+  return stp_violation || deadline_violation;
 }
 
 /**
