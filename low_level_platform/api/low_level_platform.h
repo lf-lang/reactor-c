@@ -377,6 +377,21 @@ int lf_sleep(interval_t sleep_duration);
  */
 int _lf_interruptable_sleep_until_locked(environment_t* env, instant_t wakeup_time);
 
+/**
+ * @brief Request that timed waits by the calling thread not be subject to timer coalescing.
+ * @ingroup Platform
+ *
+ * On macOS, the kernel coalesces timers of ordinary threads, which can cause wakeups
+ * to be late by hundreds of microseconds. This function gives the calling thread a
+ * real-time scheduling policy, which exempts its timers from coalescing.
+ * Only the first call on a given thread has any effect. On other platforms, this does nothing.
+ */
+#if defined(PLATFORM_Darwin)
+void lf_disable_timer_coalescing(void);
+#else
+#define lf_disable_timer_coalescing() ((void)0)
+#endif
+
 /*
  * Macros for marking function as deprecated
  */

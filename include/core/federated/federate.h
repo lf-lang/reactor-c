@@ -206,6 +206,14 @@ typedef struct federate_instance_t {
   int rti_failed;
 
   /**
+   * Nonzero once this federate has started sending MSG_TYPE_RESIGN to the RTI.
+   * After that, the RTI closing the connection is expected rather than a failure.
+   * Set and read only through lf_atomic_bool_compare_and_swap and
+   * lf_atomic_val_compare_and_swap.
+   */
+  int resigned;
+
+  /**
    * A record of the most recently sent LTC (latest tag confirmed) message.
    * In some situations, federates can send logical_tag_complete for
    * the same tag twice or more in-a-row to the RTI. For example, when
