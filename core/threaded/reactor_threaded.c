@@ -1452,6 +1452,37 @@ static void determine_number_of_workers(void) {
     _lf_number_of_workers = NUMBER_OF_WORKERS;
 #endif
   }
+
+#ifdef PLATFORM_PATMOS
+  // Patmos pthread_create() assigns each pthread to one unused core. Keep
+  // enough cores for watchdog threads and one worker that can replace a
+  // suspended lf_async() call.
+  unsigned int core_count = (unsigned int)lf_available_cores();
+  unsigned int watchdog_count = 0u;
+  unsigned int other_env_worker_count = 0u;
+#ifdef NUMBER_OF_WATCHDOGS
+  watchdog_count = NUMBER_OF_WATCHDOGS;
+#endif
+#ifdef NUMBER_OF_OTHER_ENV_WORKERS
+  other_env_worker_count = NUMBER_OF_OTHER_ENV_WORKERS;
+#endif
+  unsigned int fixed_runtime_threads = watchdog_count + other_env_worker_count;
+  if (core_count == 0u || fixed_runtime_threads >= core_count) {
+    lf_print_error_and_exit("Patmos needs a core for the main worker in addition to %u watchdog and "
+                            "%u secondary-environment worker threads; found %u cores.",
+                            watchdog_count, other_env_worker_count, core_count);
+  }
+  unsigned int async_reserve = core_count > fixed_runtime_threads + 1u ? 1u : 0u;
+  unsigned int reserved_cores = fixed_runtime_threads + async_reserve;
+  unsigned int max_workers = core_count - reserved_cores;
+  if (_lf_number_of_workers > max_workers) {
+    lf_print_warning("Patmos has %u cores, %u watchdogs, and %u secondary-environment workers; "
+                     "limiting the main worker count from %u to %u "
+                     "to leave room for runtime support threads.",
+                     core_count, watchdog_count, other_env_worker_count, _lf_number_of_workers, max_workers);
+    _lf_number_of_workers = max_workers;
+  }
+#endif
 }
 
 /**
