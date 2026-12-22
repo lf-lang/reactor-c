@@ -86,6 +86,7 @@ federate_instance_t _fed = {.number_of_inbound_p2p_connections = 0,
                             .last_DNET = {.time = NEVER, .microstep = 0u},
                             .received_stop_request_from_rti = false,
                             .rti_failed = 0,
+                            .resigned = 0,
                             .last_sent_LTC = {.time = NEVER, .microstep = 0u},
                             .last_sent_NET = {.time = NEVER, .microstep = 0u},
                             .last_skipped_NET = {.time = NEVER, .microstep = 0u},
@@ -430,7 +431,10 @@ static trigger_handle_t schedule_message_received_from_network_locked(environmen
     // that does not carry a timestamp that is in the future
     // would indicate a critical condition, showing that the
     // time advance mechanism is not working correctly.
-    _lf_done_using(token);
+    // The token was freshly allocated by _lf_new_token with ref_count 0 and was never
+    // scheduled, so _lf_done_using would incorrectly treat it as already freed.
+    // Use _lf_free_token directly, which handles ref_count == 0 correctly.
+    _lf_free_token(token);
     LF_MUTEX_UNLOCK(&env->mutex);
     lf_print_error_and_exit("Received a message at current tag " PRINTF_TAG " that has a tag " PRINTF_TAG ". "
                             "Centralized coordination should not have tardy messages.",
@@ -1931,6 +1935,8 @@ static void send_resign_signal() {
   unsigned char buffer[bytes_to_write];
   buffer[0] = MSG_TYPE_RESIGN;
   LF_MUTEX_LOCK(&lf_outbound_net_mutex);
+  // Set before writing so the RTI listener sees it when the RTI closes the connection in response.
+  lf_atomic_bool_compare_and_swap(&_fed.resigned, 0, 1);
   int failed = write_to_net_close_on_error(_fed.net_to_RTI, bytes_to_write, &(buffer[0]));
   LF_MUTEX_UNLOCK(&lf_outbound_net_mutex);
   if (failed) {
@@ -2015,6 +2021,12 @@ static void handle_rti_failed_message(bool report_error) {
 }
 
 /**
+ * Return true if this federate has resigned, in which case the RTI closing
+ * the connection is part of normal termination rather than a failure.
+ */
+static bool has_resigned(void) { return lf_atomic_val_compare_and_swap(&_fed.resigned, 0, 0) != 0; }
+
+/**
  * Thread that listens for network abstraction inputs from the RTI.
  * When messages arrive, this calls the appropriate handler.
  * @param args Ignored
@@ -2031,6 +2043,10 @@ static void* listen_to_rti_net(void* args) {
   while (!_lf_termination_executed) {
     // Check whether the RTI network abstraction is still valid.
     if (_fed.net_to_RTI == NULL || !is_net_open(_fed.net_to_RTI)) {
+      if (has_resigned()) {
+        LF_PRINT_LOG("Connection to the RTI closed after resigning.");
+        return NULL;
+      }
       lf_print_warning("network connection to the RTI unexpectedly closed.");
       handle_rti_failed_message(true);
       return NULL;
@@ -2038,7 +2054,11 @@ static void* listen_to_rti_net(void* args) {
     // Read one byte to get the message type.
     // This will exit if the read fails.
     int read_failed = read_from_net(_fed.net_to_RTI, 1, buffer);
-    if (read_failed < 0) {
+    if (read_failed != 0 && has_resigned()) {
+      LF_PRINT_LOG("Connection to the RTI closed after resigning.");
+      close_net(_fed.net_to_RTI, false);
+      return NULL;
+    } else if (read_failed < 0) {
       lf_print_error("Connection to the RTI was closed by the RTI with an error.");
       close_net(_fed.net_to_RTI, false);
       handle_rti_failed_message(true);

@@ -102,6 +102,15 @@ void lf_update_deadline(void* self, interval_t updated_deadline) {
 trigger_handle_t lf_schedule_trigger(environment_t* env, trigger_t* trigger, interval_t extra_delay,
                                      lf_token_t* token) {
   assert(env != GLOBAL_ENVIRONMENT);
+  // Increment before any discard. A token from _lf_new_token or lf_new_token
+  // starts at ref_count 0; _lf_done_using requires an existing reference.
+  // Failure paths then release this reference, freeing a fresh token and
+  // leaving an already-referenced token unchanged.
+  if (token != NULL) {
+    token->ref_count++;
+    LF_PRINT_DEBUG("lf_schedule_trigger: Incremented ref_count of %p to %zu.", (void*)token, token->ref_count);
+  }
+
   if (lf_is_tag_after_stop_tag(env, env->current_tag)) {
     // If schedule is called after stop_tag
     // This is a critical condition.
@@ -117,12 +126,6 @@ trigger_handle_t lf_schedule_trigger(environment_t* env, trigger_t* trigger, int
 
   LF_PRINT_DEBUG("lf_schedule_trigger: scheduling trigger %p with delay " PRINTF_TIME " and token %p.", (void*)trigger,
                  extra_delay, (void*)token);
-
-  // Increment the reference count of the token.
-  if (token != NULL) {
-    token->ref_count++;
-    LF_PRINT_DEBUG("lf_schedule_trigger: Incremented ref_count of %p to %zu.", (void*)token, token->ref_count);
-  }
 
   // The trigger argument could be null, meaning that nothing is triggered.
   // Doing this after incrementing the reference count ensures that the

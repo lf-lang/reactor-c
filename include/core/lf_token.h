@@ -447,6 +447,12 @@ void _lf_replace_template_token(token_template_t* tmplt, lf_token_t* newtoken);
  * @brief Decrement the reference count of the specified token.
  * @ingroup Internal
  *
+ * The token must already have a reference (`ref_count > 0`). A fresh token
+ * from @ref _lf_new_token starts at 0; free that with @ref _lf_free_token,
+ * or increment `ref_count` before calling this function. Calling this with
+ * `ref_count == 0` aborts, because that state is either a fresh token or a
+ * token whose last reference was already released.
+ *
  * If the reference count hits 0, free the memory for the value
  * carried by the token, and, if the token is not also the template
  * token of its trigger, free the token.
