@@ -814,7 +814,8 @@ static int handle_port_absent_message(net_abstraction_t net, int fed_id) {
   // execute that tag and therefore would never send its own port-absent messages.
   // In a zero-delay cycle that stalls the peer until STAA expires. Insert a dummy
   // event so time advances and port-absent reactions can run.
-  if (lf_tag_compare(intended_tag, env->current_tag) > 0 && !lf_is_tag_after_stop_tag(env, intended_tag)) {
+  if (_lf_action_delay_table[port_id] < 0 && lf_tag_compare(intended_tag, env->current_tag) > 0 &&
+      !lf_is_tag_after_stop_tag(env, intended_tag)) {
     LF_PRINT_DEBUG("Inserting dummy event at tag " PRINTF_TAG " to process port-absent.",
                    intended_tag.time - lf_time_start(), intended_tag.microstep);
     event_t* dummy = _lf_create_dummy_events(env, intended_tag);
