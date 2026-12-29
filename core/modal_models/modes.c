@@ -402,6 +402,11 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
                 // Reschedule the timer with no additional delay.
                 // This will take care of super dense time when offset is 0.
                 lf_schedule_trigger(env, timer, event->trigger->offset, NULL);
+              } else if (!event->trigger->is_timer) {
+                // Dropping a pending action must also forget its schedule.
+                // Otherwise last_tag still enforces min spacing against the
+                // canceled event, which can defer or drop a later schedule.
+                event->trigger->last_tag = NEVER_TAG;
               }
               // No further processing; drops all events upon reset (timer event was recreated by schedule and original
               // can be removed here)
