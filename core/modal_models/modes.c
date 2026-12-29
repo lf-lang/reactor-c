@@ -333,6 +333,36 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
         transition = true;
 
         if (state->mode_change == reset_transition) {
+          // Reset of a still-active mode (self-reset, or hierarchical reset of a
+          // nested mode that is already the initial mode) leaves that mode's
+          // events on the event queue. The reset logic below only inspects
+          // suspended events, so move the queued events onto the suspended list
+          // first. Otherwise timers keep their original schedule and pending
+          // actions are not discarded.
+          if (_lf_mode_is_active(state->next_mode) && env->event_q != NULL) {
+            size_t q_size = pqueue_tag_size(env->event_q);
+            if (q_size > 0) {
+              event_t** delayed_removal = (event_t**)calloc(q_size, sizeof(event_t*));
+              size_t delayed_removal_count = 0;
+
+              for (size_t j = 0; j < q_size; j++) {
+                event_t* event = (event_t*)env->event_q->d[j + 1]; // internal queue data structure omits index 0
+                if (event != NULL && event->trigger != NULL && event->trigger->mode == state->next_mode) {
+                  delayed_removal[delayed_removal_count++] = event;
+                  _lf_add_suspended_event(event);
+                }
+              }
+
+              LF_PRINT_DEBUG("Modes: Suspending %zu queued events of still-active mode %s for reset.",
+                             delayed_removal_count, state->next_mode->name);
+              for (size_t j = 0; j < delayed_removal_count; j++) {
+                pqueue_tag_remove(env->event_q, (pqueue_tag_element_t*)(delayed_removal[j]));
+              }
+
+              free(delayed_removal);
+            }
+          }
+
           // Reset state variables (if explicitly requested for automatic reset).
           // The generated code will not register all state variables by default.
           // Usually the reset trigger is used.
@@ -346,7 +376,7 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
 
           // Handle timers that have a period of 0. These timers will only trigger
           // once and will not be on the event_q after their initial triggering.
-          // Therefore, the logic above cannot handle these timers. We need
+          // Therefore, the logic below cannot handle these timers. We need
           // to trigger these timers manually if there is a reset transition.
           for (int j = 0; j < timer_triggers_size; j++) {
             trigger_t* timer = timer_triggers[j];
@@ -362,7 +392,10 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
           event_t* event = suspended_event->event;
           if (event != NULL && event->trigger != NULL && event->trigger->mode == state->next_mode) {
             if (state->mode_change == reset_transition) { // Reset transition
-              if (event->trigger->is_timer) {             // Only reset timers
+              // Period-0 timers are restarted by the dedicated loop above.
+              // Rescheduling them here would enqueue a duplicate event when an
+              // unfired period-0 timer is still pending.
+              if (event->trigger->is_timer && event->trigger->period != 0) { // Only reset periodic timers
                 trigger_t* timer = event->trigger;
 
                 LF_PRINT_DEBUG("Modes: Re-enqueuing reset timer.");
