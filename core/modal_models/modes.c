@@ -374,13 +374,13 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
             }
           }
 
-          // Handle timers that have a period of 0. These timers will only trigger
-          // once and will not be on the event_q after their initial triggering.
-          // Therefore, the logic below cannot handle these timers. We need
-          // to trigger these timers manually if there is a reset transition.
+          // Restart every timer in the mode from its offset. Do not rely on a
+          // pending event: a period-0 timer has none after it fires, and a
+          // periodic timer has none if its successor was rejected by the timeout.
           for (int j = 0; j < timer_triggers_size; j++) {
             trigger_t* timer = timer_triggers[j];
-            if (timer->period == 0 && timer->mode == state->next_mode) {
+            if (timer != NULL && timer->mode == state->next_mode) {
+              LF_PRINT_DEBUG("Modes: Restarting timer on reset.");
               lf_schedule_trigger(env, timer, timer->offset, NULL);
             }
           }
@@ -392,24 +392,16 @@ void _lf_process_mode_changes(environment_t* env, reactor_mode_state_t* states[]
           event_t* event = suspended_event->event;
           if (event != NULL && event->trigger != NULL && event->trigger->mode == state->next_mode) {
             if (state->mode_change == reset_transition) { // Reset transition
-              // Period-0 timers are restarted by the dedicated loop above.
-              // Rescheduling them here would enqueue a duplicate event when an
-              // unfired period-0 timer is still pending.
-              if (event->trigger->is_timer && event->trigger->period != 0) { // Only reset periodic timers
-                trigger_t* timer = event->trigger;
-
-                LF_PRINT_DEBUG("Modes: Re-enqueuing reset timer.");
-                // Reschedule the timer with no additional delay.
-                // This will take care of super dense time when offset is 0.
-                lf_schedule_trigger(env, timer, event->trigger->offset, NULL);
-              } else if (!event->trigger->is_timer) {
+              // Timers are restarted from timer_triggers above. Discard the old
+              // event here rather than rescheduling it, which would duplicate
+              // the restarted timer.
+              if (!event->trigger->is_timer) {
                 // Dropping a pending action must also forget its schedule.
                 // Otherwise last_tag still enforces min spacing against the
                 // canceled event, which can defer or drop a later schedule.
                 event->trigger->last_tag = NEVER_TAG;
               }
-              // No further processing; drops all events upon reset (timer event was recreated by schedule and original
-              // can be removed here)
+              // No further processing; drops all events upon reset.
             } else if (state->next_mode != state->current_mode &&
                        event->trigger != NULL) { // History transition to a different mode
               // Remaining time that the event would have been waiting before mode was left
