@@ -86,6 +86,8 @@ extern int _lf_cli_params_count;
 // reactor_threaded.c, modes.c, and by the code generator.
 extern bool _lf_normal_termination;
 extern unsigned int _lf_number_of_workers;
+extern unsigned int _lf_reaction_graph_breadth;
+extern int _lf_tracing_process_id;
 extern int default_argc;
 extern const char** default_argv;
 extern instant_t duration;
@@ -181,6 +183,9 @@ void lf_replace_token(event_t* event, lf_token_t* token);
 /**
  * @brief Generated function that optionally sets default command-line options.
  * @ingroup Internal
+ *
+ * This is the first generated function to be called. It also sets the program-specific values
+ * `_lf_reaction_graph_breadth` and `_lf_tracing_process_id`.
  */
 void lf_set_default_command_line_options(void);
 

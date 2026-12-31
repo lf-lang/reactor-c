@@ -1439,12 +1439,10 @@ static void determine_number_of_workers(void) {
     // Use the number of cores on the host machine.
     _lf_number_of_workers = lf_available_cores();
 
-// If reaction graph breadth is available. Cap number of workers
-#if defined(LF_REACTION_GRAPH_BREADTH)
-    if (LF_REACTION_GRAPH_BREADTH < _lf_number_of_workers) {
-      _lf_number_of_workers = LF_REACTION_GRAPH_BREADTH;
+    // If reaction graph breadth is available, cap the number of workers.
+    if (_lf_reaction_graph_breadth > 0u && _lf_reaction_graph_breadth < _lf_number_of_workers) {
+      _lf_number_of_workers = _lf_reaction_graph_breadth;
     }
-#endif
 
 #else
     // Use the provided number of workers by the user
