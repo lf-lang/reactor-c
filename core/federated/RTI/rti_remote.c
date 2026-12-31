@@ -27,6 +27,7 @@
 #include "rti_remote.h"
 #include "clock.h" // For lf_clock_cond_timedwait()
 #include "net_util.h"
+#include <stdlib.h>
 #include <string.h>
 
 // Global variables defined in tag.c:
@@ -380,11 +381,11 @@ static void notify_tag_advance_grant_immediate(scheduling_node_t* e, tag_t tag) 
   }
   // This function is called in notify_advance_grant_if_safe(), which is a long
   // function. During this call, the network abstraction might close, causing the following write_to_net
-  // to fail. Consider a failure here a soft failure and update the federate's status.
+  // to fail. Treat a failure here as a shutdown race: the federate thread will observe resign
+  // or EOF. Do not mark the federate disconnected, because that would stop reads of messages
+  // it may still send and would drop later forwards solely because this write failed.
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send tag advance grant to federate %d.", e->id);
-    // Mark a federate as disconnected and inform if necessary
-    notify_federate_disconnected(GET_FED_INFO(e->id));
+    lf_print_warning("RTI failed to send tag advance grant to federate %d.", e->id);
   } else {
     e->last_granted = tag;
     LF_PRINT_LOG("RTI sent to federate %d the tag advance grant (TAG) " PRINTF_TAG ".", e->id, tag.time - start_time,
@@ -445,11 +446,10 @@ static void notify_provisional_tag_advance_grant_immediate(scheduling_node_t* e,
   }
   // This function is called in notify_advance_grant_if_safe(), which is a long
   // function. During this call, the network abstraction might close, causing the following write_to_net
-  // to fail. Consider a failure here a soft failure and update the federate's status.
+  // to fail. Treat a failure here as a shutdown race: the federate thread will observe resign
+  // or EOF. Do not mark the federate disconnected solely because this write failed.
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send tag advance grant to federate %d.", e->id);
-    // Mark a federate as disconnected and inform if necessary
-    notify_federate_disconnected(GET_FED_INFO(e->id));
+    lf_print_warning("RTI failed to send tag advance grant to federate %d.", e->id);
   } else {
     e->last_provisionally_granted = tag;
     LF_PRINT_LOG("RTI sent to federate %d the Provisional Tag Advance Grant (PTAG) " PRINTF_TAG ".", e->id,
@@ -531,8 +531,11 @@ void notify_downstream_next_event_tag(scheduling_node_t* e, tag_t tag) {
     tracepoint_rti_to_federate(send_DNET, e->id, &tag);
   }
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send downstream next event tag to federate %d.", e->id);
-    e->state = NOT_CONNECTED;
+    // A failed DNET write during shutdown is expected once the federate has closed
+    // its socket. Do not mark the federate disconnected: that would stop this
+    // federate's RTI thread from reading messages it may still send, and later
+    // forwards to it would be dropped solely because this write failed.
+    lf_print_warning("RTI failed to send downstream next event tag to federate %d.", e->id);
   } else {
     e->last_DNET = tag;
     LF_PRINT_LOG("RTI sent to federate %d the Downstream Next Event Tag (DNET) " PRINTF_TAG ".", e->id,
@@ -639,6 +642,19 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
                sending_federate->enclave.id, federate_id, reactor_port_id, intended_tag.time - lf_time_start(),
                intended_tag.microstep);
 
+  // Record the message as in-transit as soon as the header is known, then
+  // release the mutex before reading the payload. Large payloads must not
+  // stall other RTI threads. The in-transit tag is enough for grant decisions
+  // to see that this message has been identified but not yet forwarded.
+  LF_MUTEX_LOCK(&rti_mutex);
+
+  federate_info_t* dest_fed = GET_FED_INFO(federate_id);
+  if (dest_fed->enclave.state != NOT_CONNECTED && lf_tag_compare(dest_fed->enclave.completed, intended_tag) < 0) {
+    pqueue_tag_insert_if_no_match(dest_fed->in_transit_message_tags, intended_tag);
+  }
+
+  LF_MUTEX_UNLOCK(&rti_mutex);
+
   read_from_net_fail_on_error(sending_federate->net, bytes_to_read, &(buffer[header_size]),
                               "RTI failed to read timed message from federate %d.", federate_id);
   size_t bytes_read = bytes_to_read + header_size;
@@ -649,9 +665,6 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
     tracepoint_rti_from_federate(receive_TAGGED_MSG, sending_federate->enclave.id, &intended_tag);
   }
 
-  // Need to acquire the mutex lock to ensure that the thread handling
-  // messages coming from the network abstraction connected to the destination does not
-  // issue a TAG before this message has been forwarded.
   LF_MUTEX_LOCK(&rti_mutex);
 
   // If the destination federate is no longer connected, or it is a transient that has not started
@@ -675,6 +688,13 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
     lf_print_warning("RTI: Destination federate %d is not connected at logical time (" PRINTF_TAG
                      "). Dropping message.",
                      federate_id, intended_tag.time - start_time, intended_tag.microstep);
+    pqueue_tag_element_t* dropped = pqueue_tag_find_with_tag(fed->in_transit_message_tags, intended_tag);
+    if (dropped != NULL) {
+      pqueue_tag_remove(fed->in_transit_message_tags, dropped);
+      if (dropped->is_dynamic) {
+        free(dropped);
+      }
+    }
     // If the message was larger than the buffer, we must empty out the remainder also.
     size_t total_bytes_read = bytes_read;
     while (total_bytes_read < total_bytes_to_read) {
@@ -725,18 +745,17 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
     write_to_net_fail_on_error(fed->net, bytes_to_read, buffer, &rti_mutex, "RTI failed to send message chunks.");
   }
 
-  // Record this in-transit message in federate's in-transit message queue.
-  if (lf_tag_compare(fed->enclave.completed, intended_tag) < 0) {
-    // Add a record of this message to the list of in-transit messages to this federate.
-    pqueue_tag_insert_if_no_match(fed->in_transit_message_tags, intended_tag);
-    LF_PRINT_DEBUG("RTI: Adding a message with tag " PRINTF_TAG " to the list of in-transit messages for federate %d.",
-                   intended_tag.time - lf_time_start(), intended_tag.microstep, federate_id);
-  } else {
+  // The in-transit record was inserted when the header was read. Keep the STP
+  // check now that the destination completed tag is observed under the mutex.
+  if (lf_tag_compare(fed->enclave.completed, intended_tag) >= 0) {
     lf_print_error("RTI: Federate %d has already completed tag " PRINTF_TAG
                    ", but there is an in-transit message with tag " PRINTF_TAG " from federate %hu. "
                    "This is going to cause an STP violation under centralized coordination.",
                    federate_id, fed->enclave.completed.time - lf_time_start(), fed->enclave.completed.microstep,
                    intended_tag.time - lf_time_start(), intended_tag.microstep, sending_federate->enclave.id);
+  } else {
+    LF_PRINT_DEBUG("RTI: Adding a message with tag " PRINTF_TAG " to the list of in-transit messages for federate %d.",
+                   intended_tag.time - lf_time_start(), intended_tag.microstep, federate_id);
   }
 
   // If the message tag is less than the most recently received NET from the federate,
@@ -763,6 +782,9 @@ void handle_latest_tag_confirmed(federate_info_t* fed) {
   LF_MUTEX_LOCK(&rti_mutex);
   // See if we can remove any of the recorded in-transit messages for this.
   pqueue_tag_remove_up_to(fed->in_transit_message_tags, completed);
+  // If the last upstream has already resigned, FOREVER may have been withheld
+  // until this in-transit queue became empty. Recheck now.
+  notify_advance_grant_if_safe(&(fed->enclave));
   LF_MUTEX_UNLOCK(&rti_mutex);
 }
 

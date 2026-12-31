@@ -1894,8 +1894,10 @@ static void* listen_to_rti_net(void* args) {
   // because the message will be put into malloc'd memory.
   unsigned char buffer[FED_COM_BUFFER_SIZE];
 
-  // Listen for messages from the federate.
-  while (!_lf_termination_executed) {
+  // Keep reading until resign or the RTI closes the connection. Exiting as soon
+  // as _lf_termination_executed is set can drop tagged messages that are already
+  // in the socket buffer but have not yet been scheduled.
+  while (true) {
     // Check whether the RTI network abstraction is still valid.
     if (_fed.net_to_RTI == NULL || !is_net_open(_fed.net_to_RTI)) {
       if (has_resigned()) {

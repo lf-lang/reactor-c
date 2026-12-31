@@ -9,6 +9,9 @@
  */
 #if defined STANDALONE_RTI || defined LF_ENCLAVES
 #include "rti_common.h"
+#if defined STANDALONE_RTI
+#include "rti_remote.h"
+#endif
 
 /**
  * Local reference to rti_common_t instance.
@@ -207,6 +210,26 @@ tag_advance_grant_t tag_advance_grant_if_safe(scheduling_node_t* e) {
       // federate may have stopped sending NETs, leaving e->next_event stale (behind last_granted),
       // in which case the grant would be redundant and suppressed, stalling the federation at
       // shutdown.
+      //
+      // Do not grant FOREVER while this federate still has in-transit messages. Those messages
+      // were forwarded before the upstream resigned, but the federate may not have processed
+      // them yet. A FOREVER grant lets it jump to the stop tag and shut down, after which the
+      // remaining inputs are lost. Wait until LTC clears the in-transit queue.
+#if defined STANDALONE_RTI
+      federate_info_t* fed = (federate_info_t*)e;
+      if (fed->in_transit_message_tags != NULL && pqueue_tag_size(fed->in_transit_message_tags) > 0) {
+        tag_t in_transit = pqueue_tag_peek_tag(fed->in_transit_message_tags);
+        tag_t grant = e->next_event;
+        if (lf_tag_compare(in_transit, grant) < 0) {
+          grant = in_transit;
+        }
+        if (lf_tag_compare(grant, e->last_granted) > 0 && lf_tag_compare(grant, NEVER_TAG) != 0 &&
+            lf_tag_compare(grant, FOREVER_TAG) != 0) {
+          result.tag = grant;
+        }
+        return result;
+      }
+#endif
       result.tag = FOREVER_TAG;
       return result;
     }
