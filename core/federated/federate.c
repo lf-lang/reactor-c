@@ -1884,6 +1884,8 @@ static bool has_resigned(void) { return lf_atomic_val_compare_and_swap(&_fed.res
 /**
  * Thread that listens for network abstraction inputs from the RTI.
  * When messages arrive, this calls the appropriate handler.
+ * Once termination has begun, messages are discarded rather than handled, but this
+ * thread does not exit until the connection to the RTI is closed.
  * @param args Ignored
  */
 static void* listen_to_rti_net(void* args) {
@@ -1983,6 +1985,16 @@ static void* listen_to_rti_net(void* args) {
       tracepoint_federate_from_rti(receive_UNIDENTIFIED, _lf_my_fed_id, NULL);
     }
   }
+  // This federate is terminating, so any further messages from the RTI are irrelevant. Do not handle them
+  // because doing so could send messages after MSG_TYPE_RESIGN. However, do not exit yet either because
+  // lf_terminate_execution() joins this thread before the process exits, which closes the socket. If the socket
+  // closes before the RTI has read everything this federate sent, then writes by the RTI to this federate fail.
+  // The RTI closes the connection in response to MSG_TYPE_RESIGN or MSG_TYPE_FAILED, which ends this loop.
+  while (read_from_net(_fed.net_to_RTI, 1, buffer) == 0) {
+    // Discard.
+  }
+  LF_PRINT_LOG("Connection to the RTI closed during termination.");
+  close_net(_fed.net_to_RTI, false);
   return NULL;
 }
 
