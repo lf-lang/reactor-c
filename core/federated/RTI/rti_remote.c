@@ -361,6 +361,24 @@ static void notify_federate_disconnected(federate_info_t* fed) {
 }
 
 /**
+ * @brief Record that a write to the specified federate failed.
+ *
+ * A failed write means only that the federate is no longer receiving. It may have sent messages
+ * before closing its socket that the RTI has not yet read. Hence, this does not mark the federate
+ * NOT_CONNECTED, which would cause federate_info_thread_TCP() to exit and discard those messages.
+ * That thread will detect the disconnection when it reaches the MSG_TYPE_RESIGN message or EOF.
+ *
+ * This function assumes that the mutex lock is already held.
+ * @param fed The federate.
+ * @param message_description A description of the message that could not be sent.
+ */
+static void handle_write_failure(federate_info_t* fed, const char* message_description) {
+  fed->write_failed = true;
+  lf_print_warning("RTI failed to send %s to federate %d. It has probably exited.", message_description,
+                   fed->enclave.id);
+}
+
+/**
  * @brief Send a tag advance grant (TAG) message to the specified federate immediately.
  *
  * This function will keep a record of this TAG in the enclave's `last_granted` field.
@@ -369,6 +387,9 @@ static void notify_federate_disconnected(federate_info_t* fed) {
  * @param tag The tag to grant.
  */
 static void notify_tag_advance_grant_immediate(scheduling_node_t* e, tag_t tag) {
+  if ((GET_FED_INFO(e->id))->write_failed) {
+    return;
+  }
   size_t message_length = 1 + sizeof(int64_t) + sizeof(uint32_t);
   unsigned char buffer[message_length];
   buffer[0] = MSG_TYPE_TAG_ADVANCE_GRANT;
@@ -378,13 +399,10 @@ static void notify_tag_advance_grant_immediate(scheduling_node_t* e, tag_t tag) 
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_to_federate(send_TAG, e->id, &tag);
   }
-  // This function is called in notify_advance_grant_if_safe(), which is a long
-  // function. During this call, the network abstraction might close, causing the following write_to_net
-  // to fail. Consider a failure here a soft failure and update the federate's status.
+  // The federate may have already closed its socket, causing the following write_to_net to fail.
+  // Consider a failure here a soft failure. See handle_write_failure().
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send tag advance grant to federate %d.", e->id);
-    // Mark a federate as disconnected and inform if necessary
-    notify_federate_disconnected(GET_FED_INFO(e->id));
+    handle_write_failure(GET_FED_INFO(e->id), "tag advance grant");
   } else {
     e->last_granted = tag;
     LF_PRINT_LOG("RTI sent to federate %d the tag advance grant (TAG) " PRINTF_TAG ".", e->id, tag.time - start_time,
@@ -434,6 +452,9 @@ void notify_tag_advance_grant(scheduling_node_t* e, tag_t tag) {
  * @param tag The tag to grant.
  */
 static void notify_provisional_tag_advance_grant_immediate(scheduling_node_t* e, tag_t tag) {
+  if ((GET_FED_INFO(e->id))->write_failed) {
+    return;
+  }
   size_t message_length = 1 + sizeof(int64_t) + sizeof(uint32_t);
   unsigned char buffer[message_length];
   buffer[0] = MSG_TYPE_PROVISIONAL_TAG_ADVANCE_GRANT;
@@ -443,13 +464,10 @@ static void notify_provisional_tag_advance_grant_immediate(scheduling_node_t* e,
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_to_federate(send_PTAG, e->id, &tag);
   }
-  // This function is called in notify_advance_grant_if_safe(), which is a long
-  // function. During this call, the network abstraction might close, causing the following write_to_net
-  // to fail. Consider a failure here a soft failure and update the federate's status.
+  // The federate may have already closed its socket, causing the following write_to_net to fail.
+  // Consider a failure here a soft failure. See handle_write_failure().
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send tag advance grant to federate %d.", e->id);
-    // Mark a federate as disconnected and inform if necessary
-    notify_federate_disconnected(GET_FED_INFO(e->id));
+    handle_write_failure(GET_FED_INFO(e->id), "provisional tag advance grant");
   } else {
     e->last_provisionally_granted = tag;
     LF_PRINT_LOG("RTI sent to federate %d the Provisional Tag Advance Grant (PTAG) " PRINTF_TAG ".", e->id,
@@ -512,7 +530,7 @@ void notify_provisional_tag_advance_grant(scheduling_node_t* e, tag_t tag) {
 }
 
 void notify_downstream_next_event_tag(scheduling_node_t* e, tag_t tag) {
-  if (e->state == NOT_CONNECTED) {
+  if (e->state == NOT_CONNECTED || (GET_FED_INFO(e->id))->write_failed) {
     return;
   }
   // Need to make sure that the destination federate's thread has already
@@ -531,8 +549,7 @@ void notify_downstream_next_event_tag(scheduling_node_t* e, tag_t tag) {
     tracepoint_rti_to_federate(send_DNET, e->id, &tag);
   }
   if (write_to_net(((federate_info_t*)e)->net, message_length, buffer)) {
-    lf_print_error("RTI failed to send downstream next event tag to federate %d.", e->id);
-    e->state = NOT_CONNECTED;
+    handle_write_failure(GET_FED_INFO(e->id), "downstream next event tag");
   } else {
     e->last_DNET = tag;
     LF_PRINT_LOG("RTI sent to federate %d the Downstream Next Event Tag (DNET) " PRINTF_TAG ".", e->id,
@@ -569,10 +586,10 @@ void handle_port_absent_message(federate_info_t* sending_federate, unsigned char
   // issue a TAG before this message has been forwarded.
   LF_MUTEX_LOCK(&rti_mutex);
 
-  // If the destination federate is no longer connected, issue a warning
+  // If the destination federate is no longer connected or no longer receiving, issue a warning
   // and return.
   federate_info_t* fed = GET_FED_INFO(federate_id);
-  if (fed->enclave.state == NOT_CONNECTED) {
+  if (fed->enclave.state == NOT_CONNECTED || fed->write_failed) {
     LF_MUTEX_UNLOCK(&rti_mutex);
     lf_print_warning("RTI: Destination federate %d is no longer connected. Dropping message.", federate_id);
     LF_PRINT_LOG("Fed status: next_event " PRINTF_TAG ", "
@@ -654,7 +671,7 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
   // issue a TAG before this message has been forwarded.
   LF_MUTEX_LOCK(&rti_mutex);
 
-  // If the destination federate is no longer connected, or it is a transient that has not started
+  // If the destination federate is no longer connected or receiving, or it is a transient that has not started
   // executing yet (the delayed intended tag is less than the effective start tag of the
   // destination), issue a warning, drop the message, and return.
   federate_info_t* fed = GET_FED_INFO(federate_id);
@@ -671,7 +688,8 @@ void handle_timed_message(federate_info_t* sending_federate, unsigned char* buff
     // future effective_start_tag computation for a rejoining fed can account for it.
     fed->max_intended_tag = arrival_tag;
   }
-  if (fed->enclave.state == NOT_CONNECTED || lf_tag_compare(arrival_tag, fed->effective_start_tag) < 0) {
+  if (fed->enclave.state == NOT_CONNECTED || fed->write_failed ||
+      lf_tag_compare(arrival_tag, fed->effective_start_tag) < 0) {
     lf_print_warning("RTI: Destination federate %d is not connected at logical time (" PRINTF_TAG
                      "). Dropping message.",
                      federate_id, intended_tag.time - start_time, intended_tag.microstep);
@@ -817,7 +835,7 @@ static void broadcast_stop_time_to_federates_locked() {
   // Iterate over federates and send each the message.
   for (int i = 0; i < rti_remote->base.number_of_scheduling_nodes; i++) {
     federate_info_t* fed = GET_FED_INFO(i);
-    if (fed->enclave.state == NOT_CONNECTED) {
+    if (fed->enclave.state == NOT_CONNECTED || fed->write_failed) {
       continue;
     }
     if (lf_tag_compare(fed->enclave.next_event, rti_remote->base.max_stop_tag) >= 0) {
@@ -943,7 +961,7 @@ void handle_stop_request_message(federate_info_t* fed) {
   for (int i = 0; i < rti_remote->base.number_of_scheduling_nodes; i++) {
     federate_info_t* f = GET_FED_INFO(i);
     if (f->enclave.id != fed->enclave.id && f->requested_stop == false) {
-      if (f->enclave.state == NOT_CONNECTED) {
+      if (f->enclave.state == NOT_CONNECTED || f->write_failed) {
         mark_federate_requesting_stop(f);
         continue;
       }
@@ -1900,6 +1918,7 @@ static int32_t receive_and_check_fed_id_message(net_abstraction_t fed_net) {
   // The MSG_TYPE_FED_IDS message has the right federation ID.
 
   fed->net = fed_net;
+  fed->write_failed = false;
 
   // Set the federate's state as pending
   // because it is waiting for the start time to be
@@ -2525,6 +2544,7 @@ void* respond_to_erroneous_connections(void* nothing) {
 void initialize_federate(federate_info_t* fed, uint16_t id) {
   initialize_scheduling_node(&(fed->enclave), id);
   fed->requested_stop = false;
+  fed->write_failed = false;
   fed->clock_synchronization_enabled = true;
   fed->in_transit_message_tags = pqueue_tag_init(10);
   fed->has_upstream_transient_federates = false;
