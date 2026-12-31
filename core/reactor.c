@@ -80,6 +80,17 @@ int wait_until(environment_t* env, instant_t wakeup_time) {
   if (!fast) {
     lf_disable_timer_coalescing();
     LF_PRINT_LOG("Waiting for elapsed logical time " PRINTF_TIME ".", wakeup_time - start_time);
+    // If the cached physical time is later than wakeup_time, then physical time
+    // is known to have passed wakeup_time, so neither a clock read nor a wait is
+    // needed. Only read the clock when the cache cannot prove this.
+    if (wakeup_time < env->last_observed_physical_time) {
+      return 0;
+    }
+    instant_t physical_time = lf_time_physical();
+    env->last_observed_physical_time = physical_time;
+    if (wakeup_time <= physical_time) {
+      return 0;
+    }
     return lf_clock_interruptable_sleep_until_locked(env, wakeup_time);
   }
   return 0;

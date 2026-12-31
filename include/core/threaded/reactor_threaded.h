@@ -120,6 +120,10 @@ int _lf_wait_on_tag_barrier(environment_t* env, tag_t proposed_tag);
  * time has already passed the specified time, then this function
  * immediately returns true and the mutex is not released.
  *
+ * The mutex associated with the condition argument must be the mutex of the
+ * specified environment because this function updates a cache in the environment.
+ *
+ * @param env Environment within which we are executing.
  * @param wait_until_time The time to wait until physical time matches it.
  * @param condition A condition variable that can interrupt the wait. The mutex
  * associated with this condition variable will be released during the wait.
@@ -129,7 +133,7 @@ int _lf_wait_on_tag_barrier(environment_t* env, tag_t proposed_tag);
  *  the stop time, if one was specified. Return true if the full wait time
  *  was reached.
  */
-bool wait_until(instant_t wait_until_time, lf_cond_t* condition);
+bool wait_until(environment_t* env, instant_t wait_until_time, lf_cond_t* condition);
 
 /**
  * @brief Return the tag of the next event on the event queue.

@@ -178,14 +178,22 @@ void lf_set_present(lf_port_base_t* port) {
   }
 }
 
-bool wait_until(instant_t wait_until_time, lf_cond_t* condition) {
+bool wait_until(environment_t* env, instant_t wait_until_time, lf_cond_t* condition) {
   if (!fast || (wait_until_time == FOREVER && keepalive_specified)) {
     if (!fast) {
       lf_disable_timer_coalescing();
     }
     LF_PRINT_DEBUG("-------- Waiting until physical time " PRINTF_TIME, wait_until_time - start_time);
+    // If the cached physical time is later than wait_until_time, then physical
+    // time is known to have passed wait_until_time, so neither a clock read nor
+    // a wait is needed. Only read the clock when the cache cannot prove this.
+    if (wait_until_time < env->last_observed_physical_time) {
+      return true;
+    }
     // Check whether we actually need to wait, or if we have already passed the timepoint.
-    interval_t wait_duration = wait_until_time - lf_time_physical();
+    instant_t physical_time = lf_time_physical();
+    env->last_observed_physical_time = physical_time;
+    interval_t wait_duration = wait_until_time - physical_time;
     if (wait_duration < 0) {
       LF_PRINT_DEBUG("We have already passed " PRINTF_TIME ". Skipping wait.", wait_until_time);
       return true;
@@ -335,7 +343,7 @@ void _lf_next_locked(environment_t* env) {
     wait_until_time = lf_wait_until_time(next_tag);
 #endif // FEDERATED_DECENTRALIZED
     LF_PRINT_LOG("Waiting until elapsed time " PRINTF_TIME ".", (wait_until_time - start_time));
-    if (wait_until(wait_until_time, &env->event_q_changed)) {
+    if (wait_until(env, wait_until_time, &env->event_q_changed)) {
       // Waited the full time.
       break;
     }
@@ -555,7 +563,7 @@ static void _lf_initialize_start_tag(environment_t* env) {
   // reduce the required waiting time. Second, this call releases the mutex lock and allows other threads (specifically,
   // federate threads that handle incoming p2p messages from other federates) to hold the lock and possibly raise a tag
   // barrier.
-  while (!wait_until(effective_start_tag.time, &env->event_q_changed)) {
+  while (!wait_until(env, effective_start_tag.time, &env->event_q_changed)) {
   };
   LF_PRINT_DEBUG("Done waiting for effective start time + STA offset " PRINTF_TIME ".",
                  effective_start_tag.time + lf_fed_STA_offset);
@@ -603,7 +611,7 @@ static void _lf_initialize_start_tag(environment_t* env) {
     // There are no startup reactions, so we can wait for the earliest event on the event queue.
     tag_t next_tag = get_next_event_tag(env);
     if (next_tag.time > start_time) {
-      while (!wait_until(next_tag.time, &env->event_q_changed)) {
+      while (!wait_until(env, next_tag.time, &env->event_q_changed)) {
         // Did not wait the full time. Check for a new next_tag.
         next_tag = get_next_event_tag(env);
       }

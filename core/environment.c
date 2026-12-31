@@ -241,6 +241,7 @@ int environment_init(environment_t* env, const char* name, int id, int num_worke
   }
   env->id = id;
   env->stop_tag = FOREVER_TAG;
+  env->last_observed_physical_time = NEVER;
 
   env->timer_triggers_size = num_timers;
   if (env->timer_triggers_size > 0) {

@@ -105,6 +105,19 @@ typedef struct environment_t {
   tag_t current_tag;
 
   /**
+   * @brief Last physical time observed by this environment's scheduler.
+   *
+   * The scheduler records the physical time it reads while waiting for time to
+   * advance. Since the physical clock is monotonic, this value is a lower bound
+   * on the current physical time. If the logical time that the scheduler has to
+   * wait for is earlier than this cached value, the scheduler can skip both the
+   * wait and the (comparatively expensive) read of the physical clock.
+   *
+   * In the threaded runtime, this field is protected by the environment mutex.
+   */
+  instant_t last_observed_physical_time;
+
+  /**
    * @brief The start tag of the environment.
    */
   tag_t start_tag;
