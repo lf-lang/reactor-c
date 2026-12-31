@@ -1406,7 +1406,7 @@ static void* update_ports_from_staa_offsets(void* args) {
       }
       while (!_lf_termination_executed && a_port_is_unknown(staa_elem)) {
         LF_PRINT_DEBUG("**** (update thread) waiting until: " PRINTF_TIME, wait_until_time - lf_time_start());
-        if (wait_until(wait_until_time, &lf_port_status_changed)) {
+        if (wait_until(env, wait_until_time, &lf_port_status_changed)) {
           // Specified timeout time was reached.
           // If the current tag has changed, start over.
           if (lf_tag_compare(lf_tag(env), tag_when_started_waiting) != 0) {
@@ -1471,7 +1471,7 @@ static void* update_ports_from_staa_offsets(void* args) {
       // status are always known inside the while loop
       // Be sure to use wait_until() instead of sleep() because sleep() will not release the mutex.
       instant_t wait_until_time = lf_time_add(env->current_tag.time, 2 * MIN_SLEEP_DURATION);
-      wait_until(wait_until_time, &lf_port_status_changed);
+      wait_until(env, wait_until_time, &lf_port_status_changed);
 
       continue;
     }
