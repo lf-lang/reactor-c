@@ -23,7 +23,8 @@ var group__RTI =
       [ "number_of_downstream_transients", "structfederate__info__t.html#ad63a018b06af0b850a6f8e6cf6ab1a03", null ],
       [ "requested_stop", "structfederate__info__t.html#af1264d573e3ada0d716c64cfa4f26b36", null ],
       [ "thread_id", "structfederate__info__t.html#aedcf9a6f3003d2a4f9c78f5601c463d8", null ],
-      [ "UDP_addr", "structfederate__info__t.html#a49e0905a7ff0b8c85d4e4c61ef4c25c6", null ]
+      [ "UDP_addr", "structfederate__info__t.html#a49e0905a7ff0b8c85d4e4c61ef4c25c6", null ],
+      [ "write_failed", "structfederate__info__t.html#a0b6527ce6348fbef09f8b83541600464", null ]
     ] ],
     [ "minimum_delay_t", "structminimum__delay__t.html", [
       [ "id", "structminimum__delay__t.html#a73c4d4da28ebc2a2a67d30432f5be8a2", null ],

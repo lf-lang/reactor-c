@@ -154,6 +154,8 @@ Data Fields</h2></td></tr>
 <tr class="memdesc:aedcf9a6f3003d2a4f9c78f5601c463d8"><td class="mdescLeft">&#160;</td><td class="mdescRight">The ID of the thread handling communication with this federate.  <br /></td></tr>
 <tr class="memitem:a49e0905a7ff0b8c85d4e4c61ef4c25c6" id="r_a49e0905a7ff0b8c85d4e4c61ef4c25c6"><td class="memItemLeft">struct sockaddr_in&#160;</td><td class="memItemRight"><a class="el" href="#a49e0905a7ff0b8c85d4e4c61ef4c25c6">UDP_addr</a></td></tr>
 <tr class="memdesc:a49e0905a7ff0b8c85d4e4c61ef4c25c6"><td class="mdescLeft">&#160;</td><td class="mdescRight">The UDP address for the federate.  <br /></td></tr>
+<tr class="memitem:a0b6527ce6348fbef09f8b83541600464" id="r_a0b6527ce6348fbef09f8b83541600464"><td class="memItemLeft">bool&#160;</td><td class="memItemRight"><a class="el" href="#a0b6527ce6348fbef09f8b83541600464">write_failed</a></td></tr>
+<tr class="memdesc:a0b6527ce6348fbef09f8b83541600464"><td class="mdescLeft">&#160;</td><td class="mdescRight">True if a write to this federate has failed, meaning that it is no longer receiving.  <br /></td></tr>
 </table>
 <a name="details" id="details"></a><h2 id="header-details" class="groupheader">Detailed Description</h2>
 <div class="textblock"><p>Information about a federate known to the RTI, including its runtime state, mode of execution, and connectivity with other federates. </p>
@@ -386,6 +388,23 @@ Data Fields</h2></td></tr>
 </div><div class="memdoc">
 
 <p>The UDP address for the federate. </p>
+
+</div>
+</div>
+<a id="a0b6527ce6348fbef09f8b83541600464" name="a0b6527ce6348fbef09f8b83541600464"></a>
+<h2 class="memtitle"><span class="permalink"><a href="#a0b6527ce6348fbef09f8b83541600464">&#9670;&#160;</a></span>write_failed</h2>
+
+<div class="memitem">
+<div class="memproto">
+      <table class="memname">
+        <tr>
+          <td class="memname">bool federate_info_t::write_failed</td>
+        </tr>
+      </table>
+</div><div class="memdoc">
+
+<p>True if a write to this federate has failed, meaning that it is no longer receiving. </p>
+<p>This suppresses further writes, but it does not mean that the federate is disconnected: messages that it sent before closing its socket may still be waiting to be read. The thread reading from the federate marks it NOT_CONNECTED when it reaches the MSG_TYPE_RESIGN message or EOF. </p>
 
 </div>
 </div>

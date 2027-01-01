@@ -6441,6 +6441,13 @@
       <anchor>a49e0905a7ff0b8c85d4e4c61ef4c25c6</anchor>
       <arglist></arglist>
     </member>
+    <member kind="variable">
+      <type>bool</type>
+      <name>write_failed</name>
+      <anchorfile>structfederate__info__t.html</anchorfile>
+      <anchor>a0b6527ce6348fbef09f8b83541600464</anchor>
+      <arglist></arglist>
+    </member>
   </compound>
   <compound kind="struct">
     <name>federate_instance_t</name>

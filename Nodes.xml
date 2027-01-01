@@ -5366,6 +5366,11 @@
               <Path>structfederate__info__t.html</Path>
               <Anchor>a49e0905a7ff0b8c85d4e4c61ef4c25c6</Anchor>
              </Node>
+             <Node>
+              <Name>write_failed</Name>
+              <Path>structfederate__info__t.html</Path>
+              <Anchor>a0b6527ce6348fbef09f8b83541600464</Anchor>
+             </Node>
             </Subnodes>
            </Node>
            <Node>
@@ -6419,6 +6424,11 @@
               <Name>UDP_addr</Name>
               <Path>structfederate__info__t.html</Path>
               <Anchor>a49e0905a7ff0b8c85d4e4c61ef4c25c6</Anchor>
+             </Node>
+             <Node>
+              <Name>write_failed</Name>
+              <Path>structfederate__info__t.html</Path>
+              <Anchor>a0b6527ce6348fbef09f8b83541600464</Anchor>
              </Node>
             </Subnodes>
            </Node>

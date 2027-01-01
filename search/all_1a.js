@@ -17,5 +17,6 @@ var searchData=
   ['worker_5fthread_5fcount_14',['worker_thread_count',['../structenvironment__t.html#a64c98375fa4b34629073863a9bcd6845',1,'environment_t']]],
   ['worker_5fwait_5fends_15',['worker_wait_ends',['../group__Tracing.html#ggab02e9e69539d60297cedb38c2193a453afa179671ba1508f1c16b10ffef3a17c6',1,'trace_types.h']]],
   ['worker_5fwait_5fstarts_16',['worker_wait_starts',['../group__Tracing.html#ggab02e9e69539d60297cedb38c2193a453a9c6849445ded286ba9f914d3b1decd2a',1,'trace_types.h']]],
-  ['workflow_17',['Workflow',['../contributing.html#autotoc_md3',1,'']]]
+  ['workflow_17',['Workflow',['../contributing.html#autotoc_md3',1,'']]],
+  ['write_5ffailed_18',['write_failed',['../structfederate__info__t.html#a0b6527ce6348fbef09f8b83541600464',1,'federate_info_t']]]
 ];

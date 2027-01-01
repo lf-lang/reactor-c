@@ -1,5 +1,6 @@
 var NAVTREEINDEX4 =
 {
+"structhashmap__entry__t.html#afb79966be8a0434092be5bf099cf5930":[3,2,12,0],
 "structhashmap__t.html":[3,2,13],
 "structhashmap__t.html#ac4e8a0202e68f1a231c511189dcb012c":[3,2,13,3],
 "structhashmap__t.html#ad223c7921d900ee107f67c4dbb0b8efe":[3,2,13,1],
@@ -248,6 +249,5 @@ var NAVTREEINDEX4 =
 "structscheduling__node__t.html#af35c3654a0b65be2b2ac0dc4b694e1cc":[3,8,10,4],
 "structself__base__t.html":[3,4,33],
 "structself__base__t.html#a2282568a7a814225eec8a2148e087f09":[3,4,33,3],
-"structself__base__t.html#a2e2f5caeb7ed80f890ab6defba500dff":[3,4,33,5],
-"structself__base__t.html#a382226593b7045aeb0a30ce90122f64e":[3,4,33,2]
+"structself__base__t.html#a2e2f5caeb7ed80f890ab6defba500dff":[3,4,33,5]
 };

@@ -197,6 +197,7 @@ var NAVTREEINDEX3 =
 "structevent__t.html#a544714ee91cfba1b7cb96f54d711637a":[3,4,19,0],
 "structevent__t.html#a85bacc8397754414c8942221d79e4edb":[3,4,19,2],
 "structfederate__info__t.html":[3,8,5],
+"structfederate__info__t.html#a0b6527ce6348fbef09f8b83541600464":[3,8,5,14],
 "structfederate__info__t.html#a23965b433636275900b5b96dcae32a8e":[3,8,5,6],
 "structfederate__info__t.html#a4239a72366a0eec1504346b3599d69bc":[3,8,5,4],
 "structfederate__info__t.html#a49e0905a7ff0b8c85d4e4c61ef4c25c6":[3,8,5,13],
@@ -248,6 +249,5 @@ var NAVTREEINDEX3 =
 "structfederation__metadata__t.html#acb5d86838516db68d87a30babcce36dd":[3,6,3,3],
 "structfederation__metadata__t.html#af75d81e35fab4ed398df21bd48a50b52":[3,6,3,2],
 "structhashmap__entry__t.html":[3,2,12],
-"structhashmap__entry__t.html#a937166c6b4bb5b8fb059db8f0dd8f6df":[3,2,12,1],
-"structhashmap__entry__t.html#afb79966be8a0434092be5bf099cf5930":[3,2,12,0]
+"structhashmap__entry__t.html#a937166c6b4bb5b8fb059db8f0dd8f6df":[3,2,12,1]
 };

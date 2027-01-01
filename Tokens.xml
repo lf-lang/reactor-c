@@ -4603,6 +4603,16 @@
   </Token>
   <Token>
     <TokenIdentifier>
+      <Name>write_failed</Name>
+      <APILanguage>cpp</APILanguage>
+      <Type>data</Type>
+      <Scope>federate_info_t</Scope>
+    </TokenIdentifier>
+    <Path>structfederate__info__t.html</Path>
+    <Anchor>a0b6527ce6348fbef09f8b83541600464</Anchor>
+  </Token>
+  <Token>
+    <TokenIdentifier>
       <Name>_</Name>
       <APILanguage>unknown</APILanguage>
       <Type>macro</Type>

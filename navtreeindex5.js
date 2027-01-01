@@ -1,5 +1,6 @@
 var NAVTREEINDEX5 =
 {
+"structself__base__t.html#a382226593b7045aeb0a30ce90122f64e":[3,4,33,2],
 "structself__base__t.html#a61e55f22a4a5e037d9d25f9cb516ff8b":[3,4,33,0],
 "structself__base__t.html#a851c71d2d9ce4ca9c1811283bcf5f2f9":[3,4,33,1],
 "structself__base__t.html#aa37770fb258cdb7d8406d8416bade873":[3,4,33,4],
