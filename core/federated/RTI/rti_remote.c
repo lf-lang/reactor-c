@@ -878,6 +878,22 @@ static int mark_federate_requesting_stop(federate_info_t* fed) {
 }
 
 /**
+ * If a stop request is in progress, stop waiting for a reply from the specified federate, which has disconnected.
+ * Without this, a federate that disconnects after the RTI has forwarded a stop request to it but before replying
+ * would block the stop until wait_for_stop_request_reply() times out and causes the RTI to exit.
+ * If no stop request is in progress, there is nothing to do because handle_stop_request_message() does not wait
+ * for federates that are already NOT_CONNECTED. Transient federates are never waited for.
+ *
+ * This function assumes the caller holds the rti_mutex lock and has set the state of the federate to NOT_CONNECTED.
+ * @param fed The federate that has disconnected.
+ */
+static void handle_disconnect_during_stop_locked(federate_info_t* fed) {
+  if (rti_remote->stop_in_progress && !fed->is_transient) {
+    mark_federate_requesting_stop(fed);
+  }
+}
+
+/**
  * Thread to time out if federates do not reply to stop request.
  */
 static void* wait_for_stop_request_reply(void* args) {
@@ -1586,6 +1602,9 @@ static void handle_federate_failed(federate_info_t* my_fed) {
   shutdown_net(my_fed->net, false);
   my_fed->net = NULL;
 
+  // If other federates are waiting for a stop to be granted, do not make them wait for this one.
+  handle_disconnect_during_stop_locked(my_fed);
+
   // Check downstream federates to see whether they should now be granted a TAG.
   // To handle cycles, need to create a boolean array to keep
   // track of which upstream federates have been visited.
@@ -1731,6 +1750,10 @@ void* federate_info_thread_TCP(void* fed) {
     // mirroring what handle_federate_resign() does for a graceful shutdown.
     my_fed->enclave.next_event = FOREVER_TAG;
   }
+
+  // If other federates are waiting for a stop to be granted, do not make them wait for this one.
+  // This point is reached both after MSG_TYPE_RESIGN and after an abrupt disconnect.
+  handle_disconnect_during_stop_locked(my_fed);
 
   // A federate's departure, graceful or not, may be exactly what unblocks a
   // TAG grant for a downstream federate (e.g., its next event bound was only
