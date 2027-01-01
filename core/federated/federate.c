@@ -121,6 +121,14 @@ static void send_time(instant_t time) {
 }
 
 /**
+ * Return true if this federate has resigned, in which case the RTI closing
+ * the connection is part of normal termination rather than a failure.
+ * MSG_TYPE_RESIGN is the last message that a federate sends to the RTI. To ensure this, a thread that
+ * may still be sending during termination should check this while holding lf_outbound_net_mutex.
+ */
+static bool has_resigned(void) { return lf_atomic_val_compare_and_swap(&_fed.resigned, 0, 0) != 0; }
+
+/**
  * Send a tag to the RTI.
  * This function acquires the lf_outbound_net_mutex.
  * @param type The message type (MSG_TYPE_TAG or MSG_TYPE_NEXT_EVENT_TAG or MSG_TYPE_LATEST_TAG_CONFIRMED).
@@ -146,6 +154,12 @@ static void send_tag(unsigned char type, tag_t tag, bool trace_as_timestamp) {
   if (lf_rti_has_failed()) {
     LF_MUTEX_UNLOCK(&lf_outbound_net_mutex);
     LF_PRINT_LOG("Not sending tag " PRINTF_TAG " because the RTI has failed.", tag.time, tag.microstep);
+    return;
+  }
+  // The listener thread may be handling a message from the RTI while the main thread resigns.
+  if (has_resigned()) {
+    LF_MUTEX_UNLOCK(&lf_outbound_net_mutex);
+    LF_PRINT_LOG("Not sending tag " PRINTF_TAG " because this federate has resigned.", tag.time, tag.microstep);
     return;
   }
   // Trace the event when tracing is enabled
@@ -1743,7 +1757,7 @@ static void handle_stop_request_message() {
 
   // Send the current logical time to the RTI.
   LF_MUTEX_LOCK(&lf_outbound_net_mutex);
-  if (lf_rti_has_failed()) {
+  if (lf_rti_has_failed() || has_resigned()) {
     LF_MUTEX_UNLOCK(&lf_outbound_net_mutex);
     return;
   }
@@ -1876,14 +1890,10 @@ static void handle_rti_failed_message(void) {
 }
 
 /**
- * Return true if this federate has resigned, in which case the RTI closing
- * the connection is part of normal termination rather than a failure.
- */
-static bool has_resigned(void) { return lf_atomic_val_compare_and_swap(&_fed.resigned, 0, 0) != 0; }
-
-/**
  * Thread that listens for network abstraction inputs from the RTI.
  * When messages arrive, this calls the appropriate handler.
+ * Once termination has begun, messages are discarded rather than handled, but this
+ * thread does not exit until the connection to the RTI is closed.
  * @param args Ignored
  */
 static void* listen_to_rti_net(void* args) {
@@ -1924,6 +1934,10 @@ static void* listen_to_rti_net(void* args) {
       close_net(_fed.net_to_RTI, false);
       handle_rti_failed_message();
       return NULL;
+    }
+    // Termination may have begun while this thread was blocked in the above read.
+    if (_lf_termination_executed) {
+      break; // Discard this message and any others below.
     }
     switch (buffer[0]) {
     case MSG_TYPE_TAGGED_MESSAGE:
@@ -1983,6 +1997,16 @@ static void* listen_to_rti_net(void* args) {
       tracepoint_federate_from_rti(receive_UNIDENTIFIED, _lf_my_fed_id, NULL);
     }
   }
+  // This federate is terminating, so any further messages from the RTI are irrelevant and are not handled.
+  // However, do not exit yet because lf_terminate_execution() joins this thread before the process exits, which
+  // closes the socket. If the socket closes before the RTI has read everything this federate sent, then writes
+  // by the RTI to this federate fail.
+  // The RTI closes the connection in response to MSG_TYPE_RESIGN or MSG_TYPE_FAILED, which ends this loop.
+  while (read_from_net(_fed.net_to_RTI, 1, buffer) == 0) {
+    // Discard.
+  }
+  LF_PRINT_LOG("Connection to the RTI closed during termination.");
+  close_net(_fed.net_to_RTI, false);
   return NULL;
 }
 
@@ -2151,7 +2175,7 @@ void lf_connect_to_federate(uint16_t remote_federate_id, tag_t joined_tag, int32
       // This should be set while holding the mutex.
       _fed.downstream_p2p_joined_tag[remote_federate_id] = joined_tag;
 
-      if (lf_rti_has_failed()) {
+      if (lf_rti_has_failed() || has_resigned()) {
         LF_MUTEX_UNLOCK(&lf_outbound_net_mutex);
         return;
       }

@@ -55,6 +55,11 @@ typedef struct federate_info_t {
   lf_thread_t thread_id;
   /** @brief The network abstraction for communicating with this federate. */
   net_abstraction_t net;
+  /** @brief True if a write to this federate has failed, meaning that it is no longer receiving.
+   *  This suppresses further writes, but it does not mean that the federate is disconnected: messages
+   *  that it sent before closing its socket may still be waiting to be read. The thread reading from the
+   *  federate marks it NOT_CONNECTED when it reaches the MSG_TYPE_RESIGN message or EOF. */
+  bool write_failed;
   /** @brief The UDP address for the federate. */
   struct sockaddr_in UDP_addr;
   /** @brief Indicates the status of clock synchronization for this federate. Enabled by default. */
