@@ -32,6 +32,12 @@
  */
 #define MAX_TIME_FOR_REPLY_TO_STOP_REQUEST SEC(30)
 
+/**
+ * @brief Time allowed during a hot swap for the old federate to exit after being told to stop.
+ * @ingroup RTI
+ */
+#define MAX_TIME_FOR_HOT_SWAP_STOP SEC(30)
+
 /////////////////////////////////////////////
 //// Data structures
 
