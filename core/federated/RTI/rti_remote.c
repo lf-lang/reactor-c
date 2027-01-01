@@ -365,16 +365,18 @@ static void send_downstream_disconnected_locked(federate_info_t* my_fed) {
 /**
  * @brief Mark a federate as disconnected and, if this is a transient, inform downstream and
  * upstream federates.
+ *
+ * Once a transient federate is NOT_CONNECTED, a new instance of it can join and reuse the specified
+ * federate_info_t. Hence, this function assumes that the mutex lock is already held, and the caller
+ * must not release it until it has finished using that struct.
  * @param fed The disconnected federate.
  */
-static void notify_federate_disconnected(federate_info_t* fed) {
+static void notify_federate_disconnected_locked(federate_info_t* fed) {
   fed->enclave.state = NOT_CONNECTED;
   if (fed->is_transient) {
-    LF_MUTEX_LOCK(&rti_mutex);
     // Notify connected federates.
     send_upstream_disconnected_locked(fed);
     send_downstream_disconnected_locked(fed);
-    LF_MUTEX_UNLOCK(&rti_mutex);
   }
 }
 
@@ -1577,20 +1579,19 @@ void* clock_synchronization_thread(void* noargs) {
  * that is exiting in failure.  In this case, the RTI will
  * also terminate abnormally, returning a non-zero exit code when it exits.
  *
- * This function assumes the caller does not hold the mutex.
+ * This function assumes that the mutex lock is already held. The caller must not release it until it
+ * has finished using my_fed. See notify_federate_disconnected_locked().
  *
  * @param my_fed The federate sending a MSG_TYPE_FAILED message.
  */
-static void handle_federate_failed(federate_info_t* my_fed) {
+static void handle_federate_failed_locked(federate_info_t* my_fed) {
   // Nothing more to do. Close the network abstraction and exit.
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_from_federate(receive_FAILED, my_fed->enclave.id, NULL);
   }
 
   // First, mark a federate as disconnected and inform if necessary
-  notify_federate_disconnected(my_fed);
-
-  LF_MUTEX_LOCK(&rti_mutex);
+  notify_federate_disconnected_locked(my_fed);
 
   // Set the flag telling the RTI to exit with an error code when it exits.
   _lf_federate_reports_error = true;
@@ -1602,22 +1603,18 @@ static void handle_federate_failed(federate_info_t* my_fed) {
   shutdown_net(my_fed->net, false);
   my_fed->net = NULL;
 
-  // If other federates are waiting for a stop to be granted, do not make them wait for this one.
-  handle_disconnect_during_stop_locked(my_fed);
-
   // Check downstream federates to see whether they should now be granted a TAG.
   // To handle cycles, need to create a boolean array to keep
   // track of which upstream federates have been visited.
   notify_downstream_advance_grant_if_safe(&(my_fed->enclave));
-
-  LF_MUTEX_UNLOCK(&rti_mutex);
 }
 
 /**
  * Handle `MSG_TYPE_RESIGN` sent by a federate. This message is sent at the time of termination
  * after all shutdown events are processed on the federate.
  *
- * This function assumes the caller does not hold the mutex.
+ * This function assumes that the mutex lock is already held. The caller must not release it until it
+ * has finished using my_fed. See notify_federate_disconnected_locked().
  *
  * @note At this point, the RTI might have outgoing messages to the federate. This
  * function thus first performs a shutdown on the network abstraction, which sends an EOF. It then
@@ -1625,17 +1622,15 @@ static void handle_federate_failed(federate_info_t* my_fed) {
  *
  * @param my_fed The federate sending a MSG_TYPE_RESIGN message.
  */
-static void handle_federate_resign(federate_info_t* my_fed) {
+static void handle_federate_resign_locked(federate_info_t* my_fed) {
   // Nothing more to do. Close the network abstraction and exit.
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_from_federate(receive_RESIGN, my_fed->enclave.id, NULL);
   }
 
   // First, mark a federate as disconnected and inform if necessary
-  notify_federate_disconnected(my_fed);
+  notify_federate_disconnected_locked(my_fed);
   lf_print_info("RTI: Federate %d has resigned.", my_fed->enclave.id);
-
-  LF_MUTEX_LOCK(&rti_mutex);
 
   // Indicate that there will no further events from this federate.
   my_fed->enclave.next_event = FOREVER_TAG;
@@ -1647,8 +1642,6 @@ static void handle_federate_resign(federate_info_t* my_fed) {
 
   // Check downstream federates to see whether they should now be granted a TAG.
   notify_downstream_advance_grant_if_safe(&(my_fed->enclave));
-
-  LF_MUTEX_UNLOCK(&rti_mutex);
 }
 
 void* federate_info_thread_TCP(void* fed) {
@@ -1661,15 +1654,21 @@ void* federate_info_thread_TCP(void* fed) {
   unsigned char buffer[FED_COM_BUFFER_SIZE];
 
   // Listen for messages from the federate.
-  while (my_fed->enclave.state != NOT_CONNECTED) {
+  // When the federate disconnects, acquire the mutex before marking it NOT_CONNECTED and hold it until this thread
+  // is done with my_fed. Otherwise, a new instance of a transient federate could reuse my_fed in the meantime, and
+  // this thread would close the connection to the new instance.
+  bool connected = true;
+  while (connected) {
     // Read no more than one byte to get the message type.
     int read_failed = read_from_net(my_fed->net, 1, buffer);
     if (read_failed) {
       // network abstraction is closed
       lf_print_info("RTI: Connection to federate %d is closed. Exiting the thread.", my_fed->enclave.id);
+      // Suppress further writes to this federate while waiting for the mutex.
+      my_fed->write_failed = true;
+      LF_MUTEX_LOCK(&rti_mutex);
       my_fed->enclave.state = NOT_CONNECTED;
-      // Nothing more to do. The network abstraction is closed below while holding the mutex.
-      break;
+      break; // With the mutex held.
     }
     LF_PRINT_DEBUG("RTI: Received message type %u from federate %d.", buffer[0], my_fed->enclave.id);
     switch (buffer[0]) {
@@ -1687,7 +1686,9 @@ void* federate_info_thread_TCP(void* fed) {
       handle_timed_message(my_fed, buffer);
       break;
     case MSG_TYPE_RESIGN:
-      handle_federate_resign(my_fed);
+      LF_MUTEX_LOCK(&rti_mutex);
+      handle_federate_resign_locked(my_fed);
+      connected = false; // Exit the loop with the mutex held.
       break;
     case MSG_TYPE_NEXT_EVENT_TAG:
       handle_next_event_tag(my_fed);
@@ -1705,8 +1706,10 @@ void* federate_info_thread_TCP(void* fed) {
       handle_port_absent_message(my_fed, buffer);
       break;
     case MSG_TYPE_FAILED:
-      handle_federate_failed(my_fed);
-      return NULL;
+      LF_MUTEX_LOCK(&rti_mutex);
+      handle_federate_failed_locked(my_fed);
+      connected = false; // Exit the loop with the mutex held.
+      break;
     default:
       lf_print_error("RTI received from federate %d an unrecognized TCP message type: %u.", my_fed->enclave.id,
                      buffer[0]);
@@ -1717,8 +1720,7 @@ void* federate_info_thread_TCP(void* fed) {
   }
 
   // Nothing more to do. Close the net and exit.
-  // Prevent multiple threads from closing the same net at the same time.
-  LF_MUTEX_LOCK(&rti_mutex);
+  // The mutex was acquired above when the federate disconnected.
   shutdown_net(my_fed->net, false);
   my_fed->net = NULL;
   // Manual clean, in case of a transient federate
@@ -1726,9 +1728,9 @@ void* federate_info_thread_TCP(void* fed) {
     lf_print_info("RTI: Transient Federate %d thread exited.", my_fed->enclave.id);
 
     // Notify downstream and upstream federates that this transient has disconnected, mirroring
-    // notify_federate_disconnected(). A transient typically leaves without a MSG_TYPE_RESIGN
+    // notify_federate_disconnected_locked(). A transient typically leaves without a MSG_TYPE_RESIGN
     // handshake (e.g., it calls lf_stop() and simply closes its socket), so this abrupt-disconnect
-    // path is reached instead of handle_federate_resign(). Without these notifications, upstream
+    // path is reached instead of handle_federate_resign_locked(). Without these notifications, upstream
     // federates keep a stale outbound P2P connection to the transient and never reconnect to it
     // when it rejoins, silently dropping every message addressed to it. The federate-side handlers
     // are idempotent, so this is safe even if the notifications were already sent via a resign.
@@ -1744,17 +1746,17 @@ void* federate_info_thread_TCP(void* fed) {
     // This federate is not coming back. Unlike a transient federate (whose
     // next_event is reset to NEVER_TAG since it may reconnect and send more
     // events later), indicate that there will be no further events from it,
-    // mirroring what handle_federate_resign() does for a graceful shutdown.
+    // mirroring what handle_federate_resign_locked() does for a graceful shutdown.
     my_fed->enclave.next_event = FOREVER_TAG;
   }
 
   // If other federates are waiting for a stop to be granted, do not make them wait for this one.
-  // This point is reached both after MSG_TYPE_RESIGN and after an abrupt disconnect.
+  // This point is reached after MSG_TYPE_RESIGN, MSG_TYPE_FAILED, or an abrupt disconnect.
   handle_disconnect_during_stop_locked(my_fed);
 
   // A federate's departure, graceful or not, may be exactly what unblocks a
   // TAG grant for a downstream federate (e.g., its next event bound was only
-  // pending on this federate). Unlike handle_federate_resign(), reaching this
+  // pending on this federate). Unlike handle_federate_resign_locked(), reaching this
   // point via an abrupt disconnect does not otherwise trigger this check, so
   // a federate that closes its connection without sending MSG_TYPE_RESIGN
   // first (as happens, e.g., when a transient federate calls lf_stop(),
