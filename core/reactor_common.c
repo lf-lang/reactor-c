@@ -86,6 +86,20 @@ bool fast = false;
 unsigned int _lf_number_of_workers = 0u;
 
 /**
+ * The breadth of the reaction graph, or 0 if it is not known.
+ * This is set by the generated lf_set_default_command_line_options() function rather than
+ * by a compile definition so that programs can share a compiled runtime library.
+ */
+unsigned int _lf_reaction_graph_breadth = 0u;
+
+/**
+ * The process ID to record in traces, which for a federate is its federate ID.
+ * This is set by the generated lf_set_default_command_line_options() function. It is distinct
+ * from _lf_my_fed_id, which is set later and affects how messages are printed.
+ */
+int _lf_tracing_process_id = 0;
+
+/**
  * The logical time to elapse during execution, or -1 if no timeout time has
  * been given. When the logical equal to start_time + duration has been
  * reached, execution will terminate.
@@ -1459,7 +1473,7 @@ void initialize_global(void) {
   // -- threads are spawned to listen to upstream federates. Add 1 for the
   // clock sync thread and add 1 for the staa thread
   max_threads_tracing += NUMBER_OF_FEDERATES + 2;
-  lf_tracing_global_init(envs[0].name, _LF_FEDERATE_NAMES_COMMA_SEPARATED, FEDERATE_ID, max_threads_tracing);
+  lf_tracing_global_init(envs[0].name, _LF_FEDERATE_NAMES_COMMA_SEPARATED, _lf_tracing_process_id, max_threads_tracing);
 #else
   lf_tracing_global_init("main", NULL, 0, max_threads_tracing);
 #endif
