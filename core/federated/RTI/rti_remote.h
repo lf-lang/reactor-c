@@ -32,6 +32,12 @@
  */
 #define MAX_TIME_FOR_REPLY_TO_STOP_REQUEST SEC(30)
 
+/**
+ * @brief Time allowed during a hot swap for the old federate to exit after being told to stop.
+ * @ingroup RTI
+ */
+#define MAX_TIME_FOR_HOT_SWAP_STOP SEC(30)
+
 /////////////////////////////////////////////
 //// Data structures
 
@@ -60,6 +66,12 @@ typedef struct federate_info_t {
    *  that it sent before closing its socket may still be waiting to be read. The thread reading from the
    *  federate marks it NOT_CONNECTED when it reaches the MSG_TYPE_RESIGN message or EOF. */
   bool write_failed;
+  /** @brief For a transient federate, true while the thread reading from it is handling a message. Closing the
+   *  connection during this time could interrupt reading the rest of the message, which is fatal to the RTI. */
+  bool handling_message;
+  /** @brief For a transient federate, true to request that the thread reading from it treat it as disconnected
+   *  once that thread is not handling a message. */
+  bool disconnect_requested;
   /** @brief The UDP address for the federate. */
   struct sockaddr_in UDP_addr;
   /** @brief Indicates the status of clock synchronization for this federate. Enabled by default. */

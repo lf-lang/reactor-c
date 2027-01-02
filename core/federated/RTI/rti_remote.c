@@ -365,16 +365,18 @@ static void send_downstream_disconnected_locked(federate_info_t* my_fed) {
 /**
  * @brief Mark a federate as disconnected and, if this is a transient, inform downstream and
  * upstream federates.
+ *
+ * Once a transient federate is NOT_CONNECTED, a new instance of it can join and reuse the specified
+ * federate_info_t. Hence, this function assumes that the mutex lock is already held, and the caller
+ * must not release it until it has finished using that struct.
  * @param fed The disconnected federate.
  */
-static void notify_federate_disconnected(federate_info_t* fed) {
+static void notify_federate_disconnected_locked(federate_info_t* fed) {
   fed->enclave.state = NOT_CONNECTED;
   if (fed->is_transient) {
-    LF_MUTEX_LOCK(&rti_mutex);
     // Notify connected federates.
     send_upstream_disconnected_locked(fed);
     send_downstream_disconnected_locked(fed);
-    LF_MUTEX_UNLOCK(&rti_mutex);
   }
 }
 
@@ -1577,20 +1579,19 @@ void* clock_synchronization_thread(void* noargs) {
  * that is exiting in failure.  In this case, the RTI will
  * also terminate abnormally, returning a non-zero exit code when it exits.
  *
- * This function assumes the caller does not hold the mutex.
+ * This function assumes that the mutex lock is already held. The caller must not release it until it
+ * has finished using my_fed. See notify_federate_disconnected_locked().
  *
  * @param my_fed The federate sending a MSG_TYPE_FAILED message.
  */
-static void handle_federate_failed(federate_info_t* my_fed) {
+static void handle_federate_failed_locked(federate_info_t* my_fed) {
   // Nothing more to do. Close the network abstraction and exit.
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_from_federate(receive_FAILED, my_fed->enclave.id, NULL);
   }
 
   // First, mark a federate as disconnected and inform if necessary
-  notify_federate_disconnected(my_fed);
-
-  LF_MUTEX_LOCK(&rti_mutex);
+  notify_federate_disconnected_locked(my_fed);
 
   // Set the flag telling the RTI to exit with an error code when it exits.
   _lf_federate_reports_error = true;
@@ -1602,22 +1603,18 @@ static void handle_federate_failed(federate_info_t* my_fed) {
   shutdown_net(my_fed->net, false);
   my_fed->net = NULL;
 
-  // If other federates are waiting for a stop to be granted, do not make them wait for this one.
-  handle_disconnect_during_stop_locked(my_fed);
-
   // Check downstream federates to see whether they should now be granted a TAG.
   // To handle cycles, need to create a boolean array to keep
   // track of which upstream federates have been visited.
   notify_downstream_advance_grant_if_safe(&(my_fed->enclave));
-
-  LF_MUTEX_UNLOCK(&rti_mutex);
 }
 
 /**
  * Handle `MSG_TYPE_RESIGN` sent by a federate. This message is sent at the time of termination
  * after all shutdown events are processed on the federate.
  *
- * This function assumes the caller does not hold the mutex.
+ * This function assumes that the mutex lock is already held. The caller must not release it until it
+ * has finished using my_fed. See notify_federate_disconnected_locked().
  *
  * @note At this point, the RTI might have outgoing messages to the federate. This
  * function thus first performs a shutdown on the network abstraction, which sends an EOF. It then
@@ -1625,17 +1622,15 @@ static void handle_federate_failed(federate_info_t* my_fed) {
  *
  * @param my_fed The federate sending a MSG_TYPE_RESIGN message.
  */
-static void handle_federate_resign(federate_info_t* my_fed) {
+static void handle_federate_resign_locked(federate_info_t* my_fed) {
   // Nothing more to do. Close the network abstraction and exit.
   if (rti_remote->base.tracing_enabled) {
     tracepoint_rti_from_federate(receive_RESIGN, my_fed->enclave.id, NULL);
   }
 
   // First, mark a federate as disconnected and inform if necessary
-  notify_federate_disconnected(my_fed);
+  notify_federate_disconnected_locked(my_fed);
   lf_print_info("RTI: Federate %d has resigned.", my_fed->enclave.id);
-
-  LF_MUTEX_LOCK(&rti_mutex);
 
   // Indicate that there will no further events from this federate.
   my_fed->enclave.next_event = FOREVER_TAG;
@@ -1647,8 +1642,30 @@ static void handle_federate_resign(federate_info_t* my_fed) {
 
   // Check downstream federates to see whether they should now be granted a TAG.
   notify_downstream_advance_grant_if_safe(&(my_fed->enclave));
+}
 
+/**
+ * @brief Record whether the thread reading from the specified federate is handling a message, and check whether
+ * that thread has been requested to treat the federate as disconnected.
+ *
+ * This function assumes the caller does not hold the mutex. If it returns true, then the federate has been marked
+ * NOT_CONNECTED and the mutex is held. See notify_federate_disconnected_locked().
+ * @param my_fed The federate.
+ * @param handling_message True if the thread is about to handle a message.
+ * @return True if the thread should stop reading from the federate.
+ */
+static bool is_disconnect_requested(federate_info_t* my_fed, bool handling_message) {
+  if (!my_fed->is_transient) {
+    return false; // Only a hot swap requests this.
+  }
+  LF_MUTEX_LOCK(&rti_mutex);
+  my_fed->handling_message = handling_message;
+  if (my_fed->disconnect_requested) {
+    my_fed->enclave.state = NOT_CONNECTED;
+    return true;
+  }
   LF_MUTEX_UNLOCK(&rti_mutex);
+  return false;
 }
 
 void* federate_info_thread_TCP(void* fed) {
@@ -1661,18 +1678,27 @@ void* federate_info_thread_TCP(void* fed) {
   unsigned char buffer[FED_COM_BUFFER_SIZE];
 
   // Listen for messages from the federate.
-  while (my_fed->enclave.state != NOT_CONNECTED) {
+  // When the federate disconnects, acquire the mutex before marking it NOT_CONNECTED and hold it until this thread
+  // is done with my_fed. Otherwise, a new instance of a transient federate could reuse my_fed in the meantime, and
+  // this thread would close the connection to the new instance.
+  bool connected = true;
+  while (connected) {
+    if (is_disconnect_requested(my_fed, false)) {
+      break; // With the mutex held.
+    }
     // Read no more than one byte to get the message type.
     int read_failed = read_from_net(my_fed->net, 1, buffer);
     if (read_failed) {
       // network abstraction is closed
       lf_print_info("RTI: Connection to federate %d is closed. Exiting the thread.", my_fed->enclave.id);
+      // Suppress further writes to this federate while waiting for the mutex.
+      my_fed->write_failed = true;
+      LF_MUTEX_LOCK(&rti_mutex);
       my_fed->enclave.state = NOT_CONNECTED;
-      // Nothing more to do. Close the network abstraction and exit.
-      // Prevent multiple threads from closing the same network abstraction at the same time.
-      shutdown_net(my_fed->net, false);
-      my_fed->net = NULL;
-      break;
+      break; // With the mutex held.
+    }
+    if (is_disconnect_requested(my_fed, true)) {
+      break; // With the mutex held.
     }
     LF_PRINT_DEBUG("RTI: Received message type %u from federate %d.", buffer[0], my_fed->enclave.id);
     switch (buffer[0]) {
@@ -1690,7 +1716,9 @@ void* federate_info_thread_TCP(void* fed) {
       handle_timed_message(my_fed, buffer);
       break;
     case MSG_TYPE_RESIGN:
-      handle_federate_resign(my_fed);
+      LF_MUTEX_LOCK(&rti_mutex);
+      handle_federate_resign_locked(my_fed);
+      connected = false; // Exit the loop with the mutex held.
       break;
     case MSG_TYPE_NEXT_EVENT_TAG:
       handle_next_event_tag(my_fed);
@@ -1708,8 +1736,10 @@ void* federate_info_thread_TCP(void* fed) {
       handle_port_absent_message(my_fed, buffer);
       break;
     case MSG_TYPE_FAILED:
-      handle_federate_failed(my_fed);
-      return NULL;
+      LF_MUTEX_LOCK(&rti_mutex);
+      handle_federate_failed_locked(my_fed);
+      connected = false; // Exit the loop with the mutex held.
+      break;
     default:
       lf_print_error("RTI received from federate %d an unrecognized TCP message type: %u.", my_fed->enclave.id,
                      buffer[0]);
@@ -1720,8 +1750,7 @@ void* federate_info_thread_TCP(void* fed) {
   }
 
   // Nothing more to do. Close the net and exit.
-  // Prevent multiple threads from closing the same net at the same time.
-  LF_MUTEX_LOCK(&rti_mutex);
+  // The mutex was acquired above when the federate disconnected.
   shutdown_net(my_fed->net, false);
   my_fed->net = NULL;
   // Manual clean, in case of a transient federate
@@ -1729,9 +1758,9 @@ void* federate_info_thread_TCP(void* fed) {
     lf_print_info("RTI: Transient Federate %d thread exited.", my_fed->enclave.id);
 
     // Notify downstream and upstream federates that this transient has disconnected, mirroring
-    // notify_federate_disconnected(). A transient typically leaves without a MSG_TYPE_RESIGN
+    // notify_federate_disconnected_locked(). A transient typically leaves without a MSG_TYPE_RESIGN
     // handshake (e.g., it calls lf_stop() and simply closes its socket), so this abrupt-disconnect
-    // path is reached instead of handle_federate_resign(). Without these notifications, upstream
+    // path is reached instead of handle_federate_resign_locked(). Without these notifications, upstream
     // federates keep a stale outbound P2P connection to the transient and never reconnect to it
     // when it rejoins, silently dropping every message addressed to it. The federate-side handlers
     // are idempotent, so this is safe even if the notifications were already sent via a resign.
@@ -1747,17 +1776,17 @@ void* federate_info_thread_TCP(void* fed) {
     // This federate is not coming back. Unlike a transient federate (whose
     // next_event is reset to NEVER_TAG since it may reconnect and send more
     // events later), indicate that there will be no further events from it,
-    // mirroring what handle_federate_resign() does for a graceful shutdown.
+    // mirroring what handle_federate_resign_locked() does for a graceful shutdown.
     my_fed->enclave.next_event = FOREVER_TAG;
   }
 
   // If other federates are waiting for a stop to be granted, do not make them wait for this one.
-  // This point is reached both after MSG_TYPE_RESIGN and after an abrupt disconnect.
+  // This point is reached after MSG_TYPE_RESIGN, MSG_TYPE_FAILED, or an abrupt disconnect.
   handle_disconnect_during_stop_locked(my_fed);
 
   // A federate's departure, graceful or not, may be exactly what unblocks a
   // TAG grant for a downstream federate (e.g., its next event bound was only
-  // pending on this federate). Unlike handle_federate_resign(), reaching this
+  // pending on this federate). Unlike handle_federate_resign_locked(), reaching this
   // point via an abrupt disconnect does not otherwise trigger this check, so
   // a federate that closes its connection without sending MSG_TYPE_RESIGN
   // first (as happens, e.g., when a transient federate calls lf_stop(),
@@ -1891,6 +1920,7 @@ static int32_t receive_and_check_fed_id_message(net_abstraction_t fed_net) {
         lf_mutex_lock(&rti_mutex);
         if ((rti_remote->base.scheduling_nodes[fed_id])->state != NOT_CONNECTED) {
           if (!is_transient) {
+            lf_mutex_unlock(&rti_mutex);
             lf_print_error("RTI received duplicate federate ID: %d.", fed_id);
             if (rti_remote->base.tracing_enabled) {
               tracepoint_rti_to_federate(send_REJECT, fed_id, NULL);
@@ -1898,10 +1928,10 @@ static int32_t receive_and_check_fed_id_message(net_abstraction_t fed_net) {
             send_reject(fed_net, FEDERATE_ID_IN_USE);
             return -1;
           } else if (hot_swap_in_progress || rti_remote->phase != execution_phase) {
-            lf_print_warning("RTI rejects the connection of transient federate %d, \
-                                        because a hot swap is already in progress for federate %d. \n\
-                                        Only one hot swap operation is allowed at a time.",
-                             fed_id, hot_swap_federate->enclave.id);
+            lf_mutex_unlock(&rti_mutex);
+            lf_print_warning("RTI rejects the connection of transient federate %d because it is already connected and "
+                             "either another hot swap is in progress or the federation is not in its execution phase.",
+                             fed_id);
             if (rti_remote->base.tracing_enabled) {
               tracepoint_rti_to_federate(send_REJECT, fed_id, NULL);
             }
@@ -1920,6 +1950,9 @@ static int32_t receive_and_check_fed_id_message(net_abstraction_t fed_net) {
   // the federate is transient, and it is the execution phase, then  mark that a hot
   // swap is in progress and initialize the hot_swap_federate.
   // Otherwise, proceed with a normal transinet connection
+  // Hold the mutex from checking the state until hot_swap_in_progress is set. Otherwise, the old federate could
+  // disconnect in between, in which case its thread would not signal hot_swap_old_resigned_cond.
+  lf_mutex_lock(&rti_mutex);
   if (fed_twin->enclave.state != NOT_CONNECTED && is_transient && fed_twin->is_transient &&
       rti_remote->phase == execution_phase && !hot_swap_in_progress) {
     // Allocate memory for the new federate and initialize it
@@ -1927,23 +1960,22 @@ static int32_t receive_and_check_fed_id_message(net_abstraction_t fed_net) {
     initialize_federate(hot_swap_federate, fed_id);
 
     // Set that hot swap is in progress
-    // Reset hot_swap_old_resigned first, while holding the mutex, so that this does not overwrite
-    // a resignation of the old federate that occurs as soon as hot_swap_in_progress is true.
-    lf_mutex_lock(&rti_mutex);
     hot_swap_old_resigned = false;
     hot_swap_in_progress = true;
-    lf_mutex_unlock(&rti_mutex);
     fed = hot_swap_federate;
     lf_print_info("RTI: Hot Swap starting for federate %d.", fed_id);
   } else {
     fed = fed_twin;
     fed->is_transient = is_transient;
   }
+  lf_mutex_unlock(&rti_mutex);
 
   // The MSG_TYPE_FED_IDS message has the right federation ID.
 
   fed->net = fed_net;
   fed->write_failed = false;
+  fed->handling_message = false;
+  fed->disconnect_requested = false;
 
   // Set the federate's state as pending
   // because it is waiting for the start time to be
@@ -2364,6 +2396,58 @@ void send_stop(federate_info_t* fed) {
 }
 
 /**
+ * @brief Wait up to MAX_TIME_FOR_HOT_SWAP_STOP for the thread handling the old federate in a hot swap to finish.
+ *
+ * This function assumes that the mutex lock is already held. The lock is released while waiting.
+ * @return True if the old federate has disconnected and false if the wait timed out.
+ */
+static bool wait_for_hot_swap_old_federate_locked() {
+  instant_t timeout_time = lf_time_physical() + MAX_TIME_FOR_HOT_SWAP_STOP;
+  while (!hot_swap_old_resigned) {
+    if (lf_clock_cond_timedwait(&hot_swap_old_resigned_cond, timeout_time) != 0) {
+      // Timed out (or failed to wait). The old federate may nevertheless have just disconnected.
+      break;
+    }
+  }
+  return hot_swap_old_resigned;
+}
+
+/**
+ * @brief Stop the old federate in a hot swap and wait for it to disconnect.
+ *
+ * If the old federate does not disconnect in time, then what happens depends on whether it can still receive messages.
+ * If a write to it has failed, then it may never learn that it should stop, and the RTI cannot make further use of it.
+ * In this case, disconnect it so that the hot swap can proceed. Otherwise, it has been told to stop but is still busy,
+ * for example with a long-running reaction, so leave it connected.
+ *
+ * This function assumes that the mutex lock is already held. The lock is released while waiting.
+ * @param fed_old The federate being replaced.
+ * @return True if the old federate has disconnected and false if the hot swap should be aborted.
+ */
+static bool stop_hot_swap_old_federate_locked(federate_info_t* fed_old) {
+  LF_PRINT_LOG("RTI: Send MSG_TYPE_STOP to old federate %d.", fed_old->enclave.id);
+  send_stop(fed_old);
+  LF_PRINT_LOG("RTI: Waiting for old federate %d to disconnect.", fed_old->enclave.id);
+  if (wait_for_hot_swap_old_federate_locked()) {
+    return true;
+  }
+  if (!fed_old->write_failed) {
+    return false;
+  }
+  lf_print_warning("RTI: Closing the connection to old federate %d, which cannot be told to stop.",
+                   fed_old->enclave.id);
+  // If the thread reading from the old federate is handling a message, then it will see this request when it is done.
+  // If that does not happen in time, then the hot swap is aborted, but the request remains in effect.
+  fed_old->disconnect_requested = true;
+  if (!fed_old->handling_message) {
+    // That thread is waiting for a message, so cause it to reach EOF. Do not use shutdown_net() because it frees
+    // the network abstraction, which that thread is using. That thread will free it while holding the mutex.
+    close_net(fed_old->net, false);
+  }
+  return wait_for_hot_swap_old_federate_locked();
+}
+
+/**
  * @brief Thread to wait for incoming connection request from transient federates.
  * @ingroup RTI
  *
@@ -2410,16 +2494,20 @@ static void* lf_connect_to_transient_federates_thread(void* nothing) {
       if (hot_swap_in_progress) {
         lf_print("RTI: Hot swap confirmed for federate %d.", fed_id);
 
-        // Then send STOP
+        // Then stop the old federate and wait for it to disconnect.
         federate_info_t* fed_old = GET_FED_INFO(fed_id);
         hot_swap_federate->enclave.completed = fed_old->enclave.completed;
 
-        LF_PRINT_LOG("RTI: Send MSG_TYPE_STOP to old federate %d.", fed_id);
-        send_stop(fed_old);
-        // Wait for the old federate to send MSG_TYPE_RESIGN
-        LF_PRINT_LOG("RTI: Waiting for old federate %d to send resign.", fed_id);
-        while (!hot_swap_old_resigned) {
-          lf_cond_wait(&hot_swap_old_resigned_cond);
+        if (!stop_hot_swap_old_federate_locked(fed_old)) {
+          // Abort the hot swap. Closing the connection to the new federate, which is waiting for
+          // a start time, causes it to exit.
+          hot_swap_in_progress = false;
+          LF_MUTEX_UNLOCK(&rti_mutex);
+          lf_print_warning("RTI: Hot swap aborted for federate %d because the old federate did not disconnect in time.",
+                           fed_id);
+          free_federate_info(hot_swap_federate);
+          hot_swap_federate = NULL;
+          continue;
         }
         LF_MUTEX_UNLOCK(&rti_mutex);
 
@@ -2580,6 +2668,8 @@ void initialize_federate(federate_info_t* fed, uint16_t id) {
   initialize_scheduling_node(&(fed->enclave), id);
   fed->requested_stop = false;
   fed->write_failed = false;
+  fed->handling_message = false;
+  fed->disconnect_requested = false;
   fed->clock_synchronization_enabled = true;
   fed->in_transit_message_tags = pqueue_tag_init(10);
   fed->has_upstream_transient_federates = false;
